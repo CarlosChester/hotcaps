@@ -2,7 +2,8 @@
 
 use crate::model::{Layer, Model};
 use crate::theme;
-use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
+use layerkey_core::keyboard::{Cap, Keyboard};
 use layerkey_core::keys::{Action, Key, Mods, key};
 use std::sync::Arc;
 
@@ -12,15 +13,26 @@ const UNIT: f32 = 65.0;
 const MARGIN: f32 = 24.0;
 const PADDING: f32 = 12.0;
 
-/// Draws the keyboard of the profile, and selects the key that is clicked.
-pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String) {
-    let caps = model.profile().keyboard.caps();
+/// The size of the keyboard in pixels, and the width of a normal key, when there is `room` for it.
+fn measure(caps: &[Cap], room: f32) -> (Vec2, f32) {
     let columns = caps.iter().map(|cap| cap.x + cap.w).fold(0.0, f32::max);
     let rows = caps.iter().map(|cap| cap.y + cap.h).fold(0.0, f32::max);
-    let unit = ((ui.available_width() - 2.0 * (MARGIN + PADDING)) / columns).min(UNIT);
+    let unit = ((room - 2.0 * (MARGIN + PADDING)) / columns).min(UNIT);
+    (vec2(columns, rows) * unit + vec2(2.0, 2.0) * PADDING, unit)
+}
+
+/// How wide the keyboard is drawn, so what is above and below it can line up with it.
+pub fn width(keyboard: Keyboard, room: f32) -> f32 {
+    measure(&keyboard.caps(), room).0.x
+}
+
+/// Draws the keyboard of the profile. A click selects a key. While `adding`, it makes the key a
+/// function key instead.
+pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, adding: &mut bool) {
+    let caps = model.profile().keyboard.caps();
+    let (size, unit) = measure(&caps, ui.available_width());
     let scale = unit / UNIT;
 
-    let size = vec2(columns, rows) * unit + vec2(2.0, 2.0) * PADDING;
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
     let board = Rect::from_center_size(area.center(), size);
     ui.painter().rect_filled(board, 14.0, theme::BOARD);
@@ -40,7 +52,10 @@ pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String) {
         let sense = if can_click { Sense::click() } else { Sense::hover() };
         let response = ui.interact(rect, ui.scope_id().with(("key", index)), sense);
         if can_click && response.clicked() {
-            model.select(if model.selected() == cap.key { None } else { cap.key });
+            match cap.key {
+                Some(key) if std::mem::take(adding) => add_function_key(model, key),
+                key => model.select(if model.selected() == key { None } else { key }),
+            }
         }
         keys.push((cap, rect, can_click, response));
     }
@@ -87,11 +102,7 @@ pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String) {
             ui.painter().galley(pos2(rect.left() + 9.0, rect.bottom() - 6.0 - text.size().y), text, colors.action);
         }
 
-        let mut spoken = match cap.key {
-            Some(key) if key.modifier().is_some() && key.info().id.starts_with("Left") => format!("Left {name}"),
-            Some(key) if key.modifier().is_some() => format!("Right {name}"),
-            _ => name,
-        };
+        let mut spoken = cap.key.map_or(name, |key| full_name(key, label));
         if is_held {
             spoken += ", held";
         } else if let Some(action) = action {
@@ -101,6 +112,24 @@ pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String) {
         if cap.key.is_none() {
             response.on_hover_text("Windows never sees this key, so it can't be changed.");
         }
+    }
+}
+
+/// Makes `key` a function key, or shows its layer if it already is one.
+fn add_function_key(model: &mut Model, key: Key) {
+    if !model.add_function_key(key)
+        && let Some(index) = model.profile().function_keys.iter().position(|function_key| function_key.hold == key)
+    {
+        model.show(Layer::Function(index));
+    }
+}
+
+/// The name of a key where it stands alone, so it has to say which Shift it is: "Left Shift".
+pub fn full_name(key: Key, label: fn(Key) -> String) -> String {
+    match key.modifier() {
+        Some(_) if key.info().id.starts_with("Left") => format!("Left {}", label(key)),
+        Some(_) => format!("Right {}", label(key)),
+        None => label(key),
     }
 }
 

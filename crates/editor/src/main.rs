@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod bar;
 mod keyboard;
 mod model;
 mod theme;

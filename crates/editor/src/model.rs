@@ -329,7 +329,7 @@ pub mod tests {
     /// A temporary folder of its own, removed when the guard drops.
     pub struct TempDir(std::path::PathBuf);
     impl TempDir {
-        fn path(&self) -> &std::path::Path {
+        pub fn path(&self) -> &std::path::Path {
             &self.0
         }
     }
