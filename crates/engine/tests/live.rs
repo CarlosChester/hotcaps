@@ -23,3 +23,135 @@ fn off_sends_nothing() {
     assert_eq!(rig.run("+Q -Q +W -W"), "+W -W");
     assert!(rig.held().is_empty(), "nothing is held at the end");
 }
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn holding_repeats_and_any_release_order_is_safe() {
+    let mut rig = Rig::start(CAPS_W);
+    assert_eq!(rig.run("+CapsLock +W +W +W -W -CapsLock"), "+Up +Up +Up -Up");
+    assert!(rig.held().is_empty(), "nothing is held in between");
+    assert_eq!(rig.run("+CapsLock +W -CapsLock -W"), "+Up -Up");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn a_shortcut_sends_its_modifiers_in_order() {
+    let mut rig = Rig::start(r#""function_keys":[{"hold":"CapsLock","keys":{"E":"Ctrl+Shift+F13"}}]"#);
+    assert_eq!(rig.run("+CapsLock +E -E -CapsLock"), "+LeftCtrl +LeftShift +F13 -F13 -LeftShift -LeftCtrl");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn the_last_function_key_wins() {
+    let mut rig =
+        Rig::start(r#""function_keys":[{"hold":"CapsLock","keys":{"W":"Up"}},{"hold":"F20","keys":{"W":"Down"}}]"#);
+    assert_eq!(rig.run("+CapsLock +F20 +W -W -F20 +W -W -CapsLock"), "+Down -Down +Up -Up");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn a_tap_must_be_short() {
+    let mut rig = Rig::start(r#""function_keys":[{"hold":"F20","tap":"F13"}]"#);
+    assert_eq!(rig.run("+F20 -F20"), "+F13 -F13");
+    assert_eq!(rig.run("+F20 wait -F20"), "");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn turning_it_off_restores_the_keys() {
+    let mut rig = Rig::start(r#""keys":{"Q":"Off"},"function_keys":[{"hold":"CapsLock","keys":{"W":"Up"}}]"#);
+    rig.set_on(false);
+    assert_eq!(rig.run("+Q -Q +W -W"), "+Q -Q +W -W");
+    rig.set_on(true);
+    assert_eq!(rig.run("+Q -Q +W -W"), "+W -W");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn a_changed_profile_is_used_after_a_reload() {
+    let mut rig = Rig::start(r#""keys":{"Q":"A"}"#);
+    rig.set_profile(r#""keys":{"Q":"B"}"#);
+    assert_eq!(rig.run("+Q -Q"), "+B -B");
+    assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn closing_the_engine_lets_go_of_keys() {
+    let mut rig = Rig::start(CAPS_W);
+    rig.run("+CapsLock +W");
+    assert!(!rig.held().is_empty(), "Up should be held before the engine closes");
+    rig.stop_engine();
+    assert!(rig.held().is_empty(), "the engine must let go of Up when it closes");
+}
+
+/// The keys the random test presses. No Shift: pressing it five times opens Sticky Keys.
+const RANDOM_KEYS: [&str; 8] = ["CapsLock", "F20", "W", "A", "S", "D", "Q", "E"];
+
+/// A small xorshift, like the one `layerkey_core::Rng` shares with its unit tests (which that
+/// crate keeps behind `#[cfg(test)]`). Fixed seed, so a failure can be replayed.
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(seed.wrapping_mul(6364136223846793005).wrapping_add(1) | 1)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 32) as u32 % n as u32) as usize
+    }
+}
+
+/// The JSON of the random profile: two function keys with taps and a few changed keys, so
+/// presses become arrows, F13 and F14, or nothing. `Rig::start` adds the keyboard part.
+fn random_profile(rng: &mut Rng) -> String {
+    let results = ["Up", "Down", "Left", "Right", "F13", "F14"];
+    let mut function_keys = Vec::new();
+    let mut keys = Vec::new();
+    for hold in ["CapsLock", "F20"] {
+        let mut bindings = Vec::new();
+        for _ in 0..3 {
+            bindings.push(format!(
+                "\"{}\":\"{}\"",
+                RANDOM_KEYS[rng.below(RANDOM_KEYS.len())],
+                results[rng.below(results.len())]
+            ));
+        }
+        function_keys.push(format!("{{\"hold\":\"{hold}\",\"tap\":\"F14\",\"keys\":{{{}}}}}", bindings.join(",")));
+    }
+    for _ in 0..4 {
+        keys.push(format!(
+            "\"{}\":\"{}\"",
+            RANDOM_KEYS[rng.below(RANDOM_KEYS.len())],
+            results[rng.below(results.len())]
+        ));
+    }
+    format!(r#""function_keys":[{}],"keys":{{{}}}"#, function_keys.join(","), keys.join(","))
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn fast_random_typing_leaves_nothing_held() {
+    const SEED: u64 = 0x0123_4567_89AB_CDEF;
+    let mut rng = Rng::new(SEED);
+    let mut rig = Rig::start(r#""keys":{}"#);
+    for case in 0..5 {
+        let profile = random_profile(&mut rng);
+        rig.set_profile(&profile);
+        let mut script: Vec<String> = (0..500)
+            .map(|_| format!("{}{}", ["+", "-"][rng.below(2)], RANDOM_KEYS[rng.below(RANDOM_KEYS.len())]))
+            .collect();
+        // Let go of the physical keys only. A key the engine left pressed must stay visible.
+        script.extend(RANDOM_KEYS.map(|k| format!("-{k}")));
+        let seen = rig.run(&script.join(" "));
+        assert!(seen.contains("+F1") || seen.contains("+Up"), "case {case}: no changed key was reached");
+        let held = rig.held();
+        assert!(held.is_empty(), "seed {SEED}, case {case}: keys still held {held:?} with {profile}");
+    }
+}

@@ -3,7 +3,7 @@
 
 use layerkey_core::keys::{EXTENDED, Key, key};
 use layerkey_core::store::{Settings, Store};
-use layerkey_core::windows::{ENGINE_CLASS, wide};
+use layerkey_core::windows::{ENGINE_CLASS, RELOAD, wide};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::mem::zeroed;
@@ -38,8 +38,15 @@ thread_local! {
 pub struct Rig {
     _lock: MutexGuard<'static, ()>,
     folder: std::path::PathBuf,
+    store: Store,
     engine: std::process::Child,
     window: HWND,
+}
+
+/// The profile the tests run: a 60% ANSI keyboard plus the part under test.
+fn profile_from_json(json: &str) -> layerkey_core::profile::Profile {
+    layerkey_core::profile::Profile::from_json(&format!(r#"{{"keyboard":{{"size":"60%","shape":"ANSI"}},{json}}}"#))
+        .expect("the profile in the test is valid")
 }
 
 impl Rig {
@@ -56,10 +63,7 @@ impl Rig {
         }
         let folder = unique_folder();
         let store = Store::at(folder.join("Layerkey")).expect("the store opens in the temporary folder");
-        let profile = layerkey_core::profile::Profile::from_json(&format!(
-            r#"{{"keyboard":{{"size":"60%","shape":"ANSI"}},{json}}}"#
-        ))
-        .expect("the profile in the test is valid");
+        let profile = profile_from_json(json);
         store.save("Test", &profile).expect("the profile saves");
         store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
 
@@ -68,7 +72,7 @@ impl Rig {
             .spawn()
             .expect("the engine binary starts");
         // From here on, a panic drops the rig, which stops the engine.
-        let mut rig = Rig { _lock: lock, folder, engine, window: null_mut() };
+        let mut rig = Rig { _lock: lock, folder, store, engine, window: null_mut() };
         wait_for_engine();
         rig.window = make_window();
         assert_eq!(rig.run(""), "", "the first run must prove the window receives keys");
@@ -98,6 +102,48 @@ impl Rig {
         let mut all = RECEIVED.take();
         all.retain(|e| !e.ends_with("F24"));
         all.join(" ")
+    }
+
+    /// Turns Layerkey on or off in the saved settings and waits for the engine to use it.
+    pub fn set_on(&mut self, on: bool) {
+        let mut settings = self.store.settings();
+        settings.on = on;
+        self.store.save_settings(&settings).expect("the settings save");
+        self.reload();
+    }
+
+    /// Saves `json` as the active profile and waits for the engine to use it.
+    pub fn set_profile(&mut self, json: &str) {
+        self.store.save("Test", &profile_from_json(json)).expect("the profile saves");
+        self.reload();
+    }
+
+    /// Tells the engine its files changed. When `SendMessageW` returns, the new mapper is waiting in
+    /// the key thread's queue. A round trip with two unused keys gives that thread time to take it.
+    fn reload(&mut self) {
+        let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
+        assert!(!window.is_null(), "the engine is still running");
+        unsafe { SendMessageW(window, RELOAD, 0, 0) };
+        self.send(key("F23"), true);
+        self.send(key("F23"), false);
+        let received = self.run("");
+        assert_eq!(received, "", "the window saw keys after the reload handshake");
+    }
+
+    /// Asks the engine to quit and waits for it, like `Drop` does.
+    pub fn stop_engine(&mut self) {
+        let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
+        if !window.is_null() {
+            unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while matches!(self.engine.try_wait(), Ok(None)) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if !matches!(self.engine.try_wait(), Ok(Some(_))) {
+            let _ = self.engine.kill();
+            let _ = self.engine.wait();
+        }
     }
 
     /// The virtual keys the hardware reports down right now, from 8 to 254.
@@ -141,18 +187,7 @@ impl Drop for Rig {
             inject(k, false);
         }
         // 2. Stop only the engine this rig started: ask it to quit, then kill just that child.
-        let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
-        if !window.is_null() {
-            unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
-        }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while matches!(self.engine.try_wait(), Ok(None)) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        if !matches!(self.engine.try_wait(), Ok(Some(_))) {
-            let _ = self.engine.kill();
-            let _ = self.engine.wait();
-        }
+        self.stop_engine();
         // 3. Destroy the test window and delete the folder. Nothing in `Drop` panics.
         unsafe { DestroyWindow(self.window) };
         let _ = fs::remove_dir_all(&self.folder);
