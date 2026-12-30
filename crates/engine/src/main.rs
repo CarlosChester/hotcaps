@@ -1,58 +1,85 @@
-//! The part of Layerkey that is always running: a keyboard hook and a tray icon.
-//! It has no timers. Windows wakes it for key events and tray clicks.
+//! The part of Layerkey that is always running: the hidden window, the tray, the files, and the
+//! key thread's start-up and quit. The hook and the mapper live on the key thread in `keys`;
+//! this thread reads files, builds mappers and hands them over as boxed values through messages.
+//! It has no timers. Windows wakes it for tray clicks, wake events and its own messages.
 #![windows_subsystem = "windows"]
 
+mod input;
+mod keys;
 mod tray;
 
-use layerkey_core::keys::{EXTENDED, Key, key};
-use layerkey_core::mapper::{Mapper, Output};
-use layerkey_core::store::Store;
+use crate::keys::should_reset;
+use layerkey_core::mapper::Mapper;
+use layerkey_core::profile::Profile;
+use layerkey_core::store::{Settings, Store};
 use layerkey_core::windows::{ENGINE_CLASS, RELOAD, start_sibling, wide};
 use std::cell::RefCell;
-use std::mem::{size_of, zeroed};
+use std::mem::zeroed;
 use std::ptr::{null, null_mut};
+use tray::Tray;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Marks the keys we send, so the hook lets them through.
-const OURS: usize = 0x4C4B_4559;
-/// The extra Ctrl press that Windows adds before AltGr.
-const ALTGR_CTRL: u32 = 0x21D;
-
+/// The main thread's state: the Store, the tray, and the key thread's handle and id. Nothing
+/// that touches the hook lives here.
 struct Engine {
     store: Store,
-    mapper: Mapper,
-    hook: HHOOK,
-    tray: tray::Tray,
-    altgr_ctrl_hidden: bool,
+    tray: Tray,
+    key_thread: std::thread::JoinHandle<()>,
+    thread: u32,
 }
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` on the engine. Never send keys inside `f`: Windows may call the hook again.
-fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
-    ENGINE.with(|e| e.try_borrow_mut().ok()?.as_mut().map(f))
-}
-
 fn main() {
-    unsafe {
+    // Another instance is already running: hand the window to it and exit.
+    let instance = unsafe {
         let class_name = wide(ENGINE_CLASS);
         if !FindWindowW(class_name.as_ptr(), null()).is_null() {
-            // Already running, so opening it again means "show me the editor".
             let _ = start_sibling("layerkey-editor.exe");
             return;
         }
-        let Ok(store) = Store::open() else {
-            let text = wide("Layerkey can't open its folder in %APPDATA%.");
-            MessageBoxW(null_mut(), text.as_ptr(), wide("Layerkey").as_ptr(), MB_ICONERROR);
-            return;
-        };
-        let instance = GetModuleHandleW(null());
+        GetModuleHandleW(null())
+    };
+
+    // The Store comes first: a failure here has nothing to clean up, because the key thread
+    // has not started yet.
+    let Ok(store) = Store::open() else {
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide("Layerkey can't open its folder in %APPDATA%").as_ptr(),
+                wide("Layerkey").as_ptr(),
+                MB_ICONERROR,
+            );
+        }
+        return;
+    };
+
+    // The hook must live on its own thread, so start it next: the main thread keeps the hidden
+    // window, the tray and the Store, and never touches the hook itself. `start` reports only
+    // once the hook is set, so a hook that could not be installed is a visible error, not a
+    // remapper that silently does nothing.
+    let Some((key_thread, thread)) = (unsafe { keys::start() }) else {
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide("Layerkey can't listen to the keyboard.").as_ptr(),
+                wide("Layerkey").as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+        return;
+    };
+
+    // Register the class and create the hidden window, then hand over the first mapper so the
+    // key thread has something to work with before the first tray click.
+    unsafe {
+        let class_name = wide(ENGINE_CLASS);
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
@@ -64,140 +91,74 @@ fn main() {
         let window =
             CreateWindowExW(0, class_name.as_ptr(), null(), 0, 0, 0, 0, 0, null_mut(), null_mut(), instance, null());
         WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
-        let tray = tray::Tray::new(window);
-        ENGINE.set(Some(Engine { store, mapper: Mapper::off(), hook: null_mut(), tray, altgr_ctrl_hidden: false }));
-        install_hook();
-        reload();
+        let tray = Tray::new(window);
+        ENGINE.set(Some(Engine { store, tray, key_thread, thread }));
+        with_engine(reload);
 
         let mut message = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
             DispatchMessageW(&message);
         }
-    }
-}
-
-/// Windows can drop a hook during sleep, so this also runs on wake and sign-in.
-fn install_hook() {
-    with(|e| unsafe {
-        if !e.hook.is_null() {
-            UnhookWindowsHookEx(e.hook);
-        }
-        e.hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(null()), 0);
-    });
-}
-
-fn release_all() {
-    let mut out = Vec::new();
-    with(|e| e.mapper.release_all(&mut out));
-    send(&out);
-}
-
-/// Reads the settings and the active profile again.
-fn reload() {
-    release_all();
-    let caps_is_function = with(|e| {
-        let settings = e.store.settings();
-        let profile = e.store.load(&settings.profile);
-        e.mapper = match &profile {
-            Ok(profile) if settings.on => Mapper::new(profile),
-            _ => Mapper::off(),
-        };
-        e.tray.show(&settings, profile.is_ok());
-        e.mapper.is_function(key("CapsLock"))
-    });
-    // Otherwise the user would be stuck in capitals, with no key to turn them off.
-    if caps_is_function == Some(true) && unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0 {
-        let caps = key("CapsLock");
-        send(&[Output { key: caps, down: true }, Output { key: caps, down: false }]);
-    }
-}
-
-unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        let event = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        if event.dwExtraInfo != OURS && handle(event) {
-            return 1;
+        // Every way out ends here. Wait for the key thread, so it can let go of held keys.
+        if let Some(engine) = ENGINE.take() {
+            engine.tray.remove();
+            keys::post_command(engine.thread, keys::STOP);
+            let _ = engine.key_thread.join();
         }
     }
-    unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
 }
 
-/// Returns true to hide the key from Windows.
-fn handle(event: &KBDLLHOOKSTRUCT) -> bool {
-    let down = event.flags & LLKHF_UP == 0;
-    if event.scanCode == ALTGR_CTRL {
-        return with(|e| {
-            if down {
-                e.altgr_ctrl_hidden = e.mapper.captures(key("RightAlt"));
-            }
-            e.altgr_ctrl_hidden
-        })
-        .unwrap_or(false);
+/// The mapper the key thread should run now: the profile's mapper when the settings are on and
+/// the profile reads, and the do-nothing mapper when the settings are off or the profile can't
+/// be read. A pure function, so the choice is unit-tested.
+fn mapper_for(settings: &Settings, profile: &Result<Profile, String>) -> Mapper {
+    if settings.on
+        && let Ok(profile) = profile
+    {
+        return Mapper::new(profile);
     }
-    let Some(key) = Key::from_event(event.scanCode, event.flags & LLKHF_EXTENDED != 0, event.vkCode) else {
-        return false;
-    };
-    let mut out = Vec::new();
-    let hide = with(|e| e.mapper.event(key, down, event.time, &mut out)).unwrap_or(false);
-    send(&out);
-    hide
+    Mapper::off()
 }
 
-fn send(keys: &[Output]) {
-    if keys.is_empty() {
-        return;
+/// Reads the settings and the active profile again, then hands a fresh mapper to the key thread.
+/// Quits if the key thread is gone: a remapper that silently does nothing is worse.
+fn reload(engine: &mut Engine) {
+    let settings = engine.store.settings();
+    let profile = engine.store.load(&settings.profile);
+    let readable = profile.is_ok();
+    engine.tray.show(&settings, readable);
+    let mapper = Box::new(mapper_for(&settings, &profile));
+    if unsafe { keys::post_use_mapper(engine.thread, mapper) }.is_err() {
+        unsafe { PostQuitMessage(0) };
     }
-    // Letters and punctuation follow the keyboard language of the app in front.
-    let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), null_mut())) };
-    let inputs: Vec<INPUT> = keys.iter().map(|o| input(o, layout)).collect();
-    unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
 }
 
-fn input(output: &Output, layout: HKL) -> INPUT {
-    let info = output.key.info();
-    let (mut vk, mut scan) = (info.vk, info.scan & 0xFF);
-    unsafe {
-        if vk == 0 {
-            vk = MapVirtualKeyExW(scan as u32, MAPVK_VSC_TO_VK_EX, layout) as u16;
-        } else if (b'A' as u16..=b'Z' as u16).contains(&vk) {
-            scan = MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, layout) as u16;
-        }
-    }
-    let mut flags = 0;
-    if info.scan & EXTENDED != 0 {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
-    if !output.down {
-        flags |= KEYEVENTF_KEYUP;
-    }
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } },
-    }
+/// Runs `f` on the engine, or returns `None` if it is in use. Windows can call `window_proc` again
+/// while the tray icon is being changed, and a second borrow would end the program.
+fn with_engine<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
+    ENGINE.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
-        RELOAD => reload(),
-        tray::CLICK => tray_click(window, lparam as u32),
-        // Key releases are lost while the PC sleeps or is locked.
-        WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
-            release_all();
-            install_hook();
+        RELOAD => {
+            with_engine(reload);
             return 1;
         }
-        WM_DESTROY => {
-            release_all();
-            with(|e| {
-                unsafe { UnhookWindowsHookEx(e.hook) };
-                e.tray.remove();
-            });
-            unsafe { PostQuitMessage(0) };
+        tray::CLICK => tray_click(window, lparam as u32),
+        // Key releases are lost while the PC sleeps or is locked: the key thread resets.
+        // The event code arrives in `wparam`, not `lparam`.
+        WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+            if should_reset(message, wparam) {
+                with_engine(|engine| unsafe { keys::post_command(engine.thread, keys::RESET) });
+            }
+            return 1;
         }
+        WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => {
             // Explorer restarted, and the tray is empty again.
-            if with(|e| message == e.tray.explorer_restarted) == Some(true) {
-                reload();
+            if with_engine(|engine| message == engine.tray.explorer_restarted) == Some(true) {
+                with_engine(reload);
             }
             return unsafe { DefWindowProcW(window, message, wparam, lparam) };
         }
@@ -209,7 +170,7 @@ fn tray_click(window: HWND, event: u32) {
     match event {
         WM_LBUTTONUP => open_editor(),
         WM_RBUTTONUP => {
-            let Some((names, mut settings)) = with(|e| (e.store.names(), e.store.settings())) else { return };
+            let Some((names, mut settings)) = with_engine(|e| (e.store.names(), e.store.settings())) else { return };
             match tray::menu(window, &names, &settings) {
                 Some(tray::Choice::Edit) => return open_editor(),
                 Some(tray::Choice::Toggle) => settings.on = !settings.on,
@@ -220,8 +181,8 @@ fn tray_click(window: HWND, event: u32) {
                 }
                 None => return,
             }
-            let _ = with(|e| e.store.save_settings(&settings));
-            reload();
+            let _ = with_engine(|e| e.store.save_settings(&settings));
+            with_engine(reload);
         }
         _ => {}
     }
@@ -229,4 +190,33 @@ fn tray_click(window: HWND, event: u32) {
 
 fn open_editor() {
     let _ = start_sibling("layerkey-editor.exe");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(on: bool) -> Settings {
+        Settings { profile: "My 60%".to_string(), on }
+    }
+
+    #[test]
+    fn on_and_readable_uses_the_profile() {
+        let profile = Profile::from_json(r#"{"keyboard":{"size":"60%","shape":"ANSI"},"keys":{"A":"B"}}"#).unwrap();
+        let mapper = mapper_for(&settings(true), &Ok(profile));
+        assert!(mapper.captures(layerkey_core::keys::key("A")));
+    }
+
+    #[test]
+    fn off_changes_nothing() {
+        let profile = Profile::from_json(r#"{"keyboard":{"size":"60%","shape":"ANSI"},"keys":{"A":"B"}}"#).unwrap();
+        let mapper = mapper_for(&settings(false), &Ok(profile));
+        assert!(!mapper.captures(layerkey_core::keys::key("A")));
+    }
+
+    #[test]
+    fn unreadable_changes_nothing() {
+        let mapper = mapper_for(&settings(true), &Err("broken".to_string()));
+        assert!(!mapper.captures(layerkey_core::keys::key("A")));
+    }
 }
