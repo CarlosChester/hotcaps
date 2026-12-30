@@ -9,7 +9,9 @@
 It has one of the best spots on your keyboard, and you hardly ever use it.<br>
 Hold it, and the keys around it become arrows, volume, media keys and shortcuts.
 
-*Free, for Windows 10 and 11. The first download is coming soon.*
+### [⬇ Download for Windows](https://github.com/CarlosChester/hotcaps/releases/download/v0.1.0/HotCaps-Setup.exe)
+
+*Free and open source, for Windows 10 and 11. This is an early test version.*
 
 <img src="crates/editor/tests/snapshots/window.png" width="860" alt="The HotCaps window with a picture of a keyboard. Orange labels show what each key does while Caps Lock is held.">
 
@@ -44,6 +46,20 @@ That is what you start with. Change any of it.
 - It keeps no record of your keys.
 - It installs where other programs can't change it without an administrator's permission.
 
+## Install it
+
+1. Download **HotCaps-Setup.exe** with the link at the top, and open it.
+2. Windows may say **"Windows protected your PC"**, because the file isn't signed: a signature costs money, and
+   this is a free project. If you got the file from this page, choose **More info**, then **Run anyway**.
+3. Look for the flame next to the clock. Hold Caps Lock, press W, and the cursor goes up.
+
+Using another key remapper, such as AutoHotkey or PowerToys? Close it first, so they don't get in each other's way.
+
+## Tell us what you think
+
+Something doesn't work, or you miss something? [Write it here](https://github.com/CarlosChester/hotcaps/issues/new).
+Say which keyboard you have and what you expected to happen.
+
 ## Good to know
 
 - It doesn't change keys inside programs that run as administrator.
@@ -69,5 +85,7 @@ target\release\hotcaps.exe
 `cargo test --workspace` is safe to run. Ignored tests press real keys and `installer/test.ps1` installs
 the program, so those run on GitHub. With every change, tests also check that the engine contains no networking
 library, stays under 5 MB, is idle when you are, and keeps other programs' code out.
+
+HotCaps has the [MIT license](LICENSE): use it, change it and share it as you like.
 
 </details>

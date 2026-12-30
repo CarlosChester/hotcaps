@@ -19,7 +19,7 @@ write_text() {
   fi
 }
 
-echo "HotCaps is made with these libraries, and with the Rust standard library, which is at the end." > "$out"
+{ cat LICENSE; printf '\n\nHotCaps is made with these libraries, and with the Rust standard library, which is at the end.\n'; } > "$out"
 packages=$(cargo tree -p hotcaps -p hotcaps-editor -e normal --prefix none --locked --format '{p}|{l}|{r}')
 while IFS='|' read -r package license home; do
   read -r name version _ <<< "$package"
