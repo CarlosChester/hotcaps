@@ -26,7 +26,8 @@ jobs:
           - name: lint
             run: cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings
           - name: test
-            run: cargo test --workspace --locked
+            # The second part presses real keys. It is here because this job has built the editor.
+            run: cargo test --workspace --locked && cargo test -p layerkey-editor --locked -- --ignored --test-threads=1
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 25
@@ -61,5 +62,3 @@ jobs:
       - run: for i in 1 2 3 4 5; do cargo test -p layerkey --test live --release --locked -- --ignored --test-threads=1 || exit 1; done
         shell: bash
       - run: cargo test -p layerkey --test resources --release --locked -- --ignored --test-threads=1 --nocapture
-      - run: cargo test -p layerkey-editor --release --locked -- --ignored --test-threads=1
-        shell: bash

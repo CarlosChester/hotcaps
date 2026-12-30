@@ -6,10 +6,11 @@
 // Until the window uses all of it.
 #![allow(dead_code)]
 
-use layerkey_core::keyboard::Keyboard;
+use layerkey_core::keyboard::{Keyboard, Shape, Size};
 use layerkey_core::keys::{Action, Key};
 use layerkey_core::profile::{FunctionKey, Profile};
-use layerkey_core::store::{Settings, Store};
+use layerkey_core::store::{Settings, Store, clean_name};
+use std::io::ErrorKind;
 
 /// How many changes undo can walk back over.
 const MAX_STEPS: usize = 100;
@@ -70,6 +71,108 @@ impl Model {
     /// The profiles that exist, in the order the window lists them.
     pub fn names(&self) -> Vec<String> {
         self.store.names()
+    }
+
+    /// The profile that is shown can't be read, so nothing that writes it may happen.
+    pub fn broken(&self) -> bool {
+        self.broken
+    }
+
+    /// Saves a profile that is given already, under a free name, and opens it. New profiles, copies
+    /// of the one that is shown and imports all come through here, and none of them ever replaces a
+    /// profile that is already there.
+    fn save_as(&mut self, wanted: &str, profile: &Profile) -> bool {
+        let name = self.store.free_name(wanted);
+        match self.store.save(&name, profile) {
+            Ok(()) => {
+                self.open_profile(&name);
+                true
+            }
+            Err(e) => {
+                // Nothing is open yet, so the engine reads nothing new and the profile stays.
+                self.error = Some(format!("The profile can't be saved: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Makes an empty profile with the keyboard that is shown, under a free name, and opens it.
+    pub fn create(&mut self, wanted: &str) -> bool {
+        let profile = Profile::empty(self.profile.keyboard);
+        self.save_as(wanted, &profile)
+    }
+
+    /// Saves a copy of the profile that is shown under a free name, and opens it.
+    pub fn duplicate(&mut self) -> bool {
+        if self.broken {
+            return false;
+        }
+        let name = self.settings.profile.clone();
+        let profile = self.profile.clone();
+        self.save_as(&name, &profile)
+    }
+
+    /// Saves an imported profile under a free name, and opens it. A profile that is there stays.
+    pub fn add(&mut self, wanted: &str, profile: &Profile) -> bool {
+        self.save_as(wanted, profile)
+    }
+
+    /// Gives the profile that is shown another name. Undo, the layer and the selection stay.
+    pub fn rename(&mut self, wanted: &str) -> Result<(), String> {
+        if wanted.trim().is_empty() {
+            return Err("Type a name.".into());
+        }
+        let from = self.settings.profile.clone();
+        let to = clean_name(wanted);
+        if to == from {
+            return Ok(());
+        }
+        if let Err(e) = self.store.rename(&from, &to) {
+            if e.kind() == ErrorKind::AlreadyExists {
+                return Err(format!("There already is a profile called \"{to}\"."));
+            }
+            // The file may have moved before the settings failed to save. Follow it, so that a
+            // later change doesn't bring the old name back.
+            if !self.store.names().contains(&from) {
+                self.settings.profile = to;
+            }
+            return Err(format!("The profile can't be renamed: {e}"));
+        }
+        self.settings.profile = to;
+        // The store only follows a name the settings file has. That file can be missing or old.
+        let saved = self.store.save_settings(&self.settings);
+        (self.notify)();
+        saved.map_err(|e| format!("The settings can't be saved: {e}"))
+    }
+
+    /// Deletes the profile that is shown, broken or not, and opens the one that took its place.
+    /// With no profile left, the first one comes back.
+    pub fn delete(&mut self) -> Result<(), String> {
+        let name = &self.settings.profile;
+        let place = self.store.names().iter().position(|n| n == name).unwrap_or(0);
+        self.store.delete(name).map_err(|e| format!("The profile can't be deleted: {e}"))?;
+        let mut names = self.store.names();
+        if names.is_empty() {
+            let starter = "My 60%";
+            let saved = self.store.save(starter, &Profile::starter());
+            self.open_profile(starter);
+            if let Err(e) = saved {
+                self.error = Some(format!("The profile can't be saved: {e}"));
+            }
+        } else {
+            // The one after it has moved into its place. After the last one, that's the new last.
+            let next = names.swap_remove(place.min(names.len() - 1));
+            self.open_profile(&next);
+        }
+        Ok(())
+    }
+
+    /// Writes the profile that is shown to a file, so it can be shared or imported again.
+    pub fn export(&self, path: &std::path::Path) -> Result<(), String> {
+        if self.broken {
+            return Err("This profile can't be read, so it can't be exported.".into());
+        }
+        std::fs::write(path, self.profile.to_json()).map_err(|e| format!("The file can't be saved: {e}"))
     }
 
     pub fn layer(&self) -> Layer {
@@ -236,12 +339,16 @@ impl Model {
     /// Reads the profile `name` and makes it the shown one, fresh: no undo, no selection.
     fn load(&mut self, name: &str) {
         let name = name.to_owned();
-        let (profile, why) =
-            self.store.load(&name).map(|profile| (profile, None)).unwrap_or_else(|why| (Profile::starter(), Some(why)));
+        let (profile, why) = self.store.load(&name).map(|profile| (profile, None)).unwrap_or_else(|why| {
+            // Nothing is known about the file, so an empty profile is shown, not the starter's keys.
+            (Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi }), Some(why))
+        });
         self.profile = profile;
         self.settings.profile = name;
         self.broken = why.is_some();
-        self.error = why.map(|why| format!("This profile can't be read: {why}"));
+        self.error = why.map(|_| {
+            "This profile can't be read. Its file is damaged, or it was made by a newer version of Layerkey.".to_owned()
+        });
         // The starter profile holds function keys, so its first one's layer is shown.
         self.layer = match self.profile.function_keys.is_empty() {
             true => Layer::Normal,
@@ -311,7 +418,6 @@ impl Model {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use layerkey_core::keyboard::{Shape, Size};
     use layerkey_core::keys::{Mods, key};
     use std::{cell::Cell, fs};
 
@@ -363,6 +469,8 @@ pub mod tests {
         let store = store(&temp);
         store.save("Test", &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi })).unwrap();
         store.save_settings(&Settings { profile: "Test".into(), on: true }).unwrap();
+        // A new folder gets a first profile of its own.
+        store.delete("My 60%").unwrap();
         NOTICES.with(|count| count.set(0));
         let model = Model::open(store, notify);
         assert_eq!(notices(), 0, "opening writes nothing and notifies nobody");
@@ -551,5 +659,194 @@ pub mod tests {
         assert_eq!(model.error(), None);
         let settings = store(&temp).settings();
         assert_eq!(settings.profile, "Work");
+    }
+
+    #[test]
+    fn a_new_profile_is_empty_and_keeps_the_keyboard() {
+        let (temp, mut model) = fixture();
+        let keyboard = Keyboard { size: Size::Full, shape: Shape::Iso };
+        model.set_keyboard(keyboard);
+        model.set(key("A"), Some(send("B")));
+        let old = model.profile().clone();
+        assert!(model.create("Games"));
+
+        assert_eq!(notices(), 3, "two changes and the new profile");
+        assert_eq!(model.error(), None);
+        assert_eq!(model.names(), ["Games", "Test"]);
+        assert_eq!(model.profile(), &Profile::empty(keyboard));
+        assert!(!model.can_undo());
+        assert!(!model.can_redo());
+        assert_eq!(store(&temp).settings().profile, "Games");
+        assert_eq!(store(&temp).load("Test"), Ok(old), "the old profile on disk is unchanged");
+
+        assert!(model.create("Games"), "the same name again");
+        assert_eq!(model.names(), ["Games", "Games 2", "Test"]);
+        assert_eq!(model.settings().profile, "Games 2");
+    }
+
+    #[test]
+    fn a_copy_changes_alone() {
+        let (temp, mut model) = fixture();
+        model.set(key("A"), Some(send("B")));
+        let original = model.profile().clone();
+        assert!(model.duplicate());
+        assert_eq!(model.settings().profile, "Test 2");
+        assert_eq!(model.profile(), &original);
+        model.set(key("Q"), Some(send("W")));
+
+        assert_eq!(store(&temp).load("Test"), Ok(original), "the first one is unchanged");
+        assert_eq!(store(&temp).load("Test 2"), Ok(model.profile().clone()), "the copy got the change");
+    }
+
+    #[test]
+    fn an_imported_profile_never_replaces_one() {
+        let (temp, mut model) = fixture();
+        let before = model.profile().clone();
+        assert!(model.add("Test", &Profile::starter()));
+        assert_eq!(model.settings().profile, "Test 2");
+        assert_eq!(model.profile(), &Profile::starter());
+        assert_eq!(store(&temp).load("Test").unwrap(), before, "the profile that was there is untouched");
+    }
+
+    #[test]
+    fn a_rename_keeps_everything() {
+        let (temp, mut model) = fixture();
+        model.add_function_key(key("CapsLock"));
+        model.set(key("A"), Some(send("B")));
+        model.select(Some(key("A")));
+        let before = notices();
+        model.rename("Work").unwrap();
+        assert_eq!(model.settings().profile, "Work");
+        assert_eq!(model.layer(), Layer::Function(0));
+        assert_eq!(model.selected(), Some(key("A")));
+        assert!(model.can_undo(), "the undo stays");
+        assert_eq!(notices() - before, 1, "the rename notifies the engine once");
+        assert_eq!(store(&temp).settings().profile, "Work");
+
+        model.undo();
+        assert_eq!(model.names(), ["Work"], "the undo saves the new name only");
+    }
+
+    #[test]
+    fn a_rename_is_followed_without_a_settings_file() {
+        let (temp, mut model) = fixture();
+        store(&temp).save("Another", &Profile::starter()).unwrap();
+        fs::remove_file(temp.path().join("settings.json")).unwrap();
+        model.rename("Work").unwrap();
+        assert_eq!(store(&temp).settings().profile, "Work", "the engine loads the renamed one");
+    }
+
+    #[test]
+    fn a_bad_rename_changes_nothing() {
+        let (temp, mut model) = fixture();
+        store(&temp).save("Work", &Profile::starter()).unwrap();
+        assert_eq!(model.rename("   ").unwrap_err(), "Type a name.");
+        assert_eq!(model.rename("work").unwrap_err(), "There already is a profile called \"work\".");
+        model.rename("Test").unwrap();
+        assert_eq!(model.names(), ["Test", "Work"]);
+        assert_eq!(model.settings().profile, "Test");
+        assert_eq!(store(&temp).load("Work"), Ok(Profile::starter()));
+        assert_eq!(notices(), 0);
+
+        // Only the case of its own name changes, which is allowed.
+        model.rename("test").unwrap();
+        assert_eq!(model.settings().profile, "test");
+        assert_eq!(model.names(), ["test", "Work"]);
+    }
+
+    #[test]
+    fn a_half_done_rename_is_followed() {
+        let (temp, mut model) = fixture();
+        // A folder where the settings are written first, so they can't be saved.
+        fs::create_dir(temp.path().join("settings.tmp")).unwrap();
+        assert!(model.rename("Work").unwrap_err().starts_with("The profile can't be renamed: "));
+        assert_eq!(notices(), 0);
+        model.set(key("A"), Some(send("B")));
+        assert_eq!(model.names(), ["Work"], "the old name doesn't come back");
+    }
+
+    #[test]
+    fn deleting_opens_the_next_one() {
+        let (temp, mut model) = fixture();
+        let empty = Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi });
+        store(&temp).save("A", &empty).unwrap();
+        store(&temp).save("B", &empty).unwrap();
+        model.open_profile("B");
+        let before = notices();
+
+        model.delete().unwrap();
+        assert_eq!(model.settings().profile, "Test", "the next one");
+        assert_eq!(store(&temp).settings().profile, "Test");
+
+        model.delete().unwrap();
+        assert_eq!(model.settings().profile, "A", "it was the last one");
+        assert_eq!(store(&temp).settings().profile, "A");
+
+        model.delete().unwrap();
+        assert_eq!(model.settings().profile, "My 60%", "nothing was left");
+        assert_eq!(model.profile(), &Profile::starter());
+        assert_eq!(model.names(), ["My 60%"]);
+        assert_eq!(store(&temp).settings().profile, "My 60%");
+        assert_eq!(notices() - before, 3);
+    }
+
+    #[test]
+    fn a_broken_profile_can_be_renamed_and_deleted() {
+        let (temp, _) = fixture();
+        let profiles = temp.path().join("profiles");
+        store(&temp).save("Work", &Profile::starter()).unwrap();
+        let bytes = b"not a profile";
+        fs::write(profiles.join("Test.json"), bytes).unwrap();
+        let mut model = open(&temp);
+        let message = "This profile can't be read. Its file is damaged, or it was made by a newer version of Layerkey.";
+        assert!(model.broken());
+        assert_eq!(model.error(), Some(message));
+        assert_eq!(model.profile(), &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi }));
+
+        model.rename("Old").unwrap();
+        assert!(model.broken(), "the rename doesn't hide that the file can't be read");
+        assert_eq!(model.error(), Some(message));
+        assert_eq!(fs::read(profiles.join("Old.json")).unwrap(), bytes, "the bytes stay");
+        assert_eq!(model.names(), ["Old", "Work"]);
+
+        assert!(!model.duplicate(), "a broken profile is not copied");
+        assert_eq!(model.names(), ["Old", "Work"], "nothing was copied");
+        let out = temp.path().join("out.json");
+        assert_eq!(model.export(&out).unwrap_err(), "This profile can't be read, so it can't be exported.");
+        assert!(!out.exists());
+
+        model.delete().unwrap();
+        assert_eq!(model.names(), ["Work"]);
+        assert!(!model.broken());
+        assert_eq!(model.error(), None);
+    }
+
+    #[test]
+    fn an_export_can_be_imported() {
+        let (temp, mut model) = fixture();
+        model.set(key("A"), Some(send("B")));
+        let path = temp.path().join("shared.json");
+        model.export(&path).unwrap();
+        let imported = layerkey_core::store::read_profile(&path).unwrap();
+        assert_eq!(imported, *model.profile());
+    }
+
+    #[test]
+    fn a_failed_save_stays_on_the_profile() {
+        let (temp, mut model) = fixture();
+        // The profiles folder becomes a file, so nothing can be written there.
+        fs::remove_dir_all(temp.path().join("profiles")).unwrap();
+        fs::write(temp.path().join("profiles"), b"").unwrap();
+        let before = model.profile().clone();
+        assert!(!model.create("Games"));
+        assert!(model.error().unwrap().starts_with("The profile can't be saved: "));
+        assert_eq!(model.settings().profile, "Test", "the profile that is shown stays");
+        assert_eq!(model.profile(), &before);
+        assert_eq!(notices(), 0);
+
+        fs::remove_file(temp.path().join("profiles")).unwrap();
+        fs::create_dir_all(temp.path().join("profiles")).unwrap();
+        assert!(model.create("Games"));
+        assert_eq!(model.error(), None);
     }
 }
