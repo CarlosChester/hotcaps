@@ -134,6 +134,11 @@ impl State {
         self.dialog.is_some()
     }
 
+    /// Closes the dialog. What it asked was about the profile that was shown before.
+    pub fn close(&mut self) {
+        self.dialog = None;
+    }
+
     /// Does what was chosen in the menu, or opens the dialog that asks about it first.
     pub fn run(&mut self, ctx: &Context, model: &mut Model, command: Command) {
         Popup::close_all(ctx);

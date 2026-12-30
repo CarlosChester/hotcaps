@@ -333,6 +333,17 @@ impl Model {
         }
     }
 
+    /// Follows what was changed in the tray menu. Returns whether another profile is shown now.
+    pub fn refresh(&mut self) -> bool {
+        let saved = self.store.settings();
+        self.settings.on = saved.on;
+        if saved.profile == self.settings.profile {
+            return false;
+        }
+        self.load(&saved.profile);
+        true
+    }
+
     /// Makes another profile active, and forgets the changes and the error of the last one.
     pub fn open_profile(&mut self, name: &str) {
         self.load(name);

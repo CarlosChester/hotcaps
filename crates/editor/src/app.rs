@@ -1,7 +1,7 @@
 //! The whole window: the bar at the top, then the keyboard and the panel that changes a key.
 
 use crate::{bar, files::Files, keyboard, model::Model, panel, profiles, theme};
-use eframe::egui::{CentralPanel, Context, Frame, Margin, Panel, ScrollArea, Stroke, Ui};
+use eframe::egui::{CentralPanel, Context, Event, Frame, Margin, Panel, ScrollArea, Stroke, Ui};
 use layerkey_core::keys::Key;
 
 pub struct App {
@@ -21,6 +21,12 @@ impl App {
     }
 
     fn show(&mut self, ui: &mut Ui) {
+        // The tray menu can have changed the settings while another window had the focus.
+        if ui.input(|input| input.events.contains(&Event::WindowFocused(true))) && self.model.refresh() {
+            self.adding = false;
+            self.panel.stop_recording();
+            self.profiles.close();
+        }
         let bar = Frame::new()
             .fill(theme::SURFACE)
             .stroke(Stroke::new(1.0, theme::LINE))
@@ -716,6 +722,35 @@ mod tests {
         assert!(!dialog_is_open(&editor));
         assert_eq!(editor.state().model.names(), ["Games", "My 60%", "New profile"]);
         assert_eq!(store(&kept.0).settings().profile, "New profile");
+    }
+
+    #[test]
+    fn changes_from_the_tray_are_followed() {
+        let (kept, mut editor) = editor();
+        let store = store(&kept.0);
+        store.save("Games", &shared()).unwrap();
+        store.save_settings(&Settings { profile: "My 60%".into(), on: false }).unwrap();
+        choose(&mut editor, "Rename…");
+        editor.event(egui::Event::WindowFocused(true));
+        editor.run();
+        assert!(!editor.state().model.settings().on);
+        assert!(dialog_is_open(&editor), "it is still about the profile that is shown");
+        press(&mut editor, egui::Key::Escape);
+
+        choose(&mut editor, "Delete…");
+        store.save_settings(&Settings { profile: "Games".into(), on: false }).unwrap();
+        editor.event(egui::Event::WindowFocused(true));
+        editor.run();
+        assert!(!dialog_is_open(&editor), "it asked about the other profile");
+        editor.get_by_label("Profile: Games");
+        assert_eq!(editor.state().model.profile(), &shared());
+        assert_eq!(notices(), 0, "the engine knows already");
+
+        // The next change goes to the right profile, and doesn't turn Layerkey back on.
+        editor.state_mut().model.set(key("T"), Some(Action::Off));
+        assert_eq!(store.load("My 60%"), Ok(Profile::starter()));
+        assert_ne!(store.load("Games"), Ok(shared()));
+        assert!(!store.settings().on);
     }
 
     #[test]
