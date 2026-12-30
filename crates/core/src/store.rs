@@ -18,12 +18,8 @@ pub struct Store {
 
 impl Store {
     /// Opens the user's folder, and adds a first profile if there is none.
-    /// `LAYERKEY_DIR` points it elsewhere for tests.
     pub fn open() -> io::Result<Self> {
-        let dir = match env::var_os("LAYERKEY_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => PathBuf::from(env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?).join("Layerkey"),
-        };
+        let dir = PathBuf::from(env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?).join("Layerkey");
         Store::at(dir)
     }
 
@@ -73,11 +69,39 @@ impl Store {
     }
 
     pub fn save(&self, name: &str, profile: &Profile) -> io::Result<()> {
+        if !Store::is_clean(name) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the name is not clean"));
+        }
         self.write(self.path(name), &profile.to_json())
     }
 
     pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
-        fs::rename(self.path(from), self.path(to))
+        if !Store::is_clean(to) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the name is not clean"));
+        }
+        // Refuse a name another profile already has, case-insensitive like Windows, which
+        // ignores case for accented letters too. Renaming only the case of a profile's own
+        // name is fine: fs::rename would silently overwrite the other.
+        if self.names().iter().any(|n| n != from && n.to_lowercase() == to.to_lowercase()) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a profile has this name"));
+        }
+        // If this is the active profile, keep it active under the new name.
+        let saved: Option<Settings> =
+            fs::read_to_string(self.dir.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let was_active = saved.as_ref().is_some_and(|s| s.profile.eq_ignore_ascii_case(from));
+        fs::rename(self.path(from), self.path(to))?;
+        if let Some(mut settings) = saved
+            && was_active
+        {
+            // The on/off state stays the same; only the name follows.
+            settings.profile = to.to_string();
+            self.save_settings(&settings)?;
+        }
+        Ok(())
+    }
+
+    fn is_clean(name: &str) -> bool {
+        clean_name(name) == name
     }
 
     pub fn delete(&self, name: &str) -> io::Result<()> {
@@ -108,19 +132,59 @@ pub fn read_profile(path: &std::path::Path) -> Result<Profile, String> {
     Profile::from_json(&fs::read_to_string(path).map_err(|e| e.to_string())?)
 }
 
-/// Removes what Windows doesn't allow in file names.
+/// Removes what Windows doesn't allow in file names. Cleaning a cleaned name changes nothing.
 pub fn clean_name(name: &str) -> String {
     let kept: String = name.chars().filter(|c| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c)).take(40).collect();
-    let kept = kept.trim().trim_end_matches('.').trim();
+    // Trim and drop trailing dots until stable, so "a . ." becomes "a" and stays "a".
+    let mut kept = kept;
+    loop {
+        let next = kept.trim().trim_end_matches('.').trim().to_string();
+        if next == kept {
+            break;
+        }
+        kept = next;
+    }
+    // A name like "a.b" keeps its first part as the device name Windows checks.
     let device = kept.split('.').next().unwrap_or_default().trim().to_uppercase();
     let numbered = |p| device.strip_prefix(p).is_some_and(|n: &str| n.chars().count() == 1);
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&&*device) || numbered("COM") || numbered("LPT");
-    if kept.is_empty() || reserved { "Profile".into() } else { kept.into() }
+    if kept.is_empty() || reserved { "Profile".to_string() } else { kept }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Rng;
+    use crate::keys::key;
+
+    /// A small profile with one binding, distinct from the starter.
+    fn profile_with_key(from: crate::keys::Key, to: crate::keys::Key) -> Profile {
+        let mut profile = Profile::empty(crate::keyboard::Keyboard {
+            size: crate::keyboard::Size::P60,
+            shape: crate::keyboard::Shape::Ansi,
+        });
+        profile.keys.insert(from, crate::keys::Action::Send(Default::default(), to));
+        profile
+    }
+
+    /// A temporary folder for a test, removed when the guard drops.
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = env::temp_dir().join(format!("layerkey-{tag}-{}", std::process::id()));
+            fs::remove_dir_all(&dir).ok();
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
 
     #[test]
     fn a_new_store_has_a_working_profile() {
@@ -148,6 +212,97 @@ mod tests {
         assert_eq!(clean_name("  My: 60%?  "), "My 60%");
         for bad in ["", "...", "nul", "COM1", "con.txt", "/"] {
             assert_eq!(clean_name(bad), "Profile", "{bad}");
+        }
+    }
+
+    #[test]
+    fn clean_name_is_stable() {
+        for bad in ["a . .", "a .", "...", "x...", "a . b ."] {
+            let once = clean_name(bad);
+            assert_eq!(clean_name(&once), once, "{bad} -> {once}");
+        }
+    }
+
+    #[test]
+    fn renaming_onto_another_profile_is_refused() {
+        let dir = TempDir::new("rename-collision");
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        // Different contents, so an overwrite would be noticed.
+        store.save("My 60%", &Profile::starter()).unwrap();
+        store.save("Work", &profile_with_key(key("A"), key("B"))).unwrap();
+        assert_eq!(store.rename("My 60%", "Work").err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        // Both files keep their own contents.
+        assert_eq!(store.load("My 60%"), Ok(Profile::starter()));
+        assert_eq!(store.load("Work"), Ok(profile_with_key(key("A"), key("B"))));
+        // Case-insensitive collision too, and the error kind.
+        assert_eq!(store.rename("My 60%", "work").err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(store.names(), ["My 60%", "Work"]);
+        assert_eq!(store.load("My 60%"), Ok(Profile::starter()));
+        assert_eq!(store.load("Work"), Ok(profile_with_key(key("A"), key("B"))));
+    }
+
+    #[test]
+    fn renaming_ignores_case_for_accented_letters() {
+        let dir = TempDir::new("rename-accent");
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        // Windows ignores case for accented letters, so "AÇÃO" must not overwrite "Ação".
+        store.save("Ação", &profile_with_key(key("A"), key("B"))).unwrap();
+        assert_eq!(store.rename("My 60%", "AÇÃO").err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(store.load("Ação"), Ok(profile_with_key(key("A"), key("B"))));
+        // The other direction: refusing to overwrite an accented name with plain case.
+        store.rename("Ação", "ação").unwrap();
+        assert_eq!(store.names(), ["ação", "My 60%"]);
+    }
+
+    #[test]
+    fn renaming_only_the_case_of_a_name_works() {
+        let dir = TempDir::new("rename-case");
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        store.save("Work", &profile_with_key(key("A"), key("B"))).unwrap();
+        store.rename("Work", "work").unwrap();
+        assert_eq!(store.names(), ["My 60%", "work"]);
+        assert_eq!(store.load("work"), Ok(profile_with_key(key("A"), key("B"))));
+    }
+
+    #[test]
+    fn renaming_the_active_profile_keeps_it_active() {
+        let dir = TempDir::new("rename-active");
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        store.save("Work", &Profile::starter()).unwrap();
+        store.save_settings(&Settings { profile: "Work".into(), on: false }).unwrap();
+        store.rename("Work", "Office").unwrap();
+        assert_eq!(store.settings(), Settings { profile: "Office".into(), on: false });
+    }
+
+    #[test]
+    fn unclean_names_are_refused() {
+        let dir = TempDir::new("rename-unclean");
+        let store = Store::at(dir.path().to_path_buf()).unwrap();
+        for bad in ["..\\evil", "nul", "a.", "CON"] {
+            assert_eq!(
+                store.save(bad, &Profile::starter()).err().unwrap().kind(),
+                io::ErrorKind::InvalidInput,
+                "{bad}"
+            );
+            assert_eq!(store.rename("My 60%", bad).err().unwrap().kind(), io::ErrorKind::InvalidInput, "{bad}");
+        }
+        // Nothing was written.
+        assert_eq!(store.names(), ["My 60%"]);
+    }
+
+    #[test]
+    fn random_names_survive_clean_name() {
+        let mut rng = Rng::new(0xDEAD_BEEF);
+        for _ in 0..500 {
+            let mut text = String::new();
+            for _ in 0..rng.below(20) {
+                text.push(*rng.pick(&['a', ' ', '.', '\u{4E2D}', '/', ':', '_', 'A']));
+            }
+            let clean = clean_name(&text);
+            assert_eq!(clean_name(&clean), clean, "{text:?}");
+            assert!(!clean.is_empty());
+            assert!(!clean.chars().any(|c| r#"\/:*?"<>|"#.contains(c)));
+            assert!(!clean.trim_end_matches('.').is_empty());
         }
     }
 }

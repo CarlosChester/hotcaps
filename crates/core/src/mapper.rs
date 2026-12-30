@@ -6,6 +6,11 @@ use crate::profile::{Bindings, Profile};
 /// A function key held for longer than this no longer counts as a tap.
 const TAP_MS: u32 = 300;
 
+/// The key at slot `i` of the held table, without adding a constructor to [`Key`].
+fn key_id(i: usize) -> Key {
+    Key::all().nth(i).unwrap()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Output {
     pub key: Key,
@@ -173,10 +178,15 @@ impl Mapper {
     }
 
     /// Lets go of everything, for when Windows stops telling us about keys (lock screen, sleep).
+    /// Sends a key-up for every key Windows saw as down, both the ones we sent and the ones
+    /// that passed through untouched, then marks nothing as held. A release that never comes
+    /// back (Win+L swallowing the Win release) can't then leave Windows or us stuck.
     pub fn release_all(&mut self, out: &mut Vec<Output>) {
-        for held in &mut self.held {
-            if let Held::Sending(k) = *held {
-                out.push(Output { key: k, down: false });
+        for (i, held) in self.held.iter_mut().enumerate() {
+            match *held {
+                Held::Sending(k) => out.push(Output { key: k, down: false }),
+                Held::Untouched => out.push(Output { key: key_id(i), down: false }),
+                _ => {}
             }
             *held = Held::No;
         }
@@ -187,6 +197,8 @@ impl Mapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Rng;
+    use crate::keyboard::{Keyboard, Shape, Size};
 
     struct Rig {
         mapper: Mapper,
@@ -283,5 +295,197 @@ mod tests {
         r.mapper.release_all(&mut out);
         assert_eq!(out, [Output { key: key("Up"), down: false }]);
         assert_eq!(r.run("+W -W"), "+W -W");
+    }
+
+    /// Win+L: Windows locks the screen and the release of Win never reaches us. A key set to
+    /// Win+E must still send Win, then work normally, not just E.
+    #[test]
+    fn release_all_lets_go_of_keys_that_passed_through() {
+        let mut r = Rig::new(r#""keys":{"E":"Win+E"}"#);
+        // LeftWin passes through untouched.
+        assert_eq!(r.run("+LeftWin"), "+LeftWin");
+        let mut out = Vec::new();
+        r.mapper.release_all(&mut out);
+        assert_eq!(out, [Output { key: key("LeftWin"), down: false }]);
+        // Win is free again: Win+E sends Win down, E down, E up, Win up.
+        assert_eq!(r.run("+E"), "+LeftWin +E -E -LeftWin");
+    }
+
+    /// A held key turned into something else, then released after a release_all: nothing stuck.
+    #[test]
+    fn release_all_then_a_new_function_key_sends_nothing_stuck() {
+        let mut r = Rig::new(r#""keys":{"W":"Up"},"function_keys":[{"hold":"CapsLock","keys":{"W":"Down"}}]"#);
+        r.run("+W"); // W is held, sending Up down. W is Held::Sending(Up).
+        // Also press LeftShift so it becomes Untouched (passes through, not in held table).
+        r.run("+LeftShift");
+        let mut out = Vec::new();
+        r.mapper.release_all(&mut out);
+        // release_all must send Ups for Sending keys and Untouched keys. LeftShift was Untouched,
+        // so old code misses its Up. Assert both ups are present.
+        assert!(out.iter().any(|o| o.key == key("Up") && !o.down), "release_all did not send Up up");
+        assert!(out.iter().any(|o| o.key == key("LeftShift") && !o.down), "release_all did not send LeftShift up");
+        // CapsLock turns the held W into Down; repeating W and releasing it leaves nothing.
+        assert_eq!(r.run("+CapsLock +W +W -W -CapsLock"), "+Down +Down -Down");
+        // W is untouched again and sends Up on its own.
+        assert_eq!(r.run("+W -W"), "+Up -Up");
+        assert_eq!(r.mapper.modifiers(), Mods::NONE);
+    }
+
+    /// Keys Windows believes are held: everything the mapper sends plus the original keys it
+    /// lets through. A key is in the set while it has a pending press and no release.
+    struct Windows {
+        down: [bool; COUNT],
+    }
+    impl Windows {
+        fn new() -> Self {
+            Windows { down: [false; COUNT] }
+        }
+        fn apply(&mut self, key: Key, is_down: bool) {
+            self.down[key.index()] = is_down;
+        }
+        fn held(&self) -> Vec<Key> {
+            Key::all().filter(|k| self.down[k.index()]).collect()
+        }
+    }
+
+    /// A random action: Off sometimes, otherwise random modifiers and a key.
+    fn random_action(rng: &mut Rng, keys: &[Key]) -> Action {
+        if rng.below(8) == 0 {
+            return Action::Off;
+        }
+        let mut mods = Mods::NONE;
+        for (m, ..) in Mods::ALL {
+            if rng.below(2) == 0 {
+                mods = mods.with(m);
+            }
+        }
+        Action::Send(mods, *rng.pick(keys))
+    }
+
+    /// The pool every random case uses. Small and fixed, so function keys meet changed keys
+    /// and modifiers meet shortcuts. Always includes two modifiers.
+    fn pool() -> Vec<Key> {
+        vec![
+            key("LeftShift"),
+            key("LeftWin"),
+            key("LeftAlt"),
+            key("CapsLock"),
+            key("Space"),
+            key("W"),
+            key("E"),
+            key("F4"),
+            key("Q"),
+            key("Z"),
+        ]
+    }
+
+    /// A random profile: 0 to 4 function keys, 0 to 6 changes in each and in the base keys.
+    fn random_profile(rng: &mut Rng, keys: &[Key]) -> Profile {
+        use crate::profile::FunctionKey;
+        let mut profile = Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi });
+        for _ in 0..rng.below(5) {
+            // Function keys must be distinct.
+            let hold = loop {
+                let k = *rng.pick(keys);
+                if !profile.function_keys.iter().any(|f| f.hold == k) {
+                    break k;
+                }
+            };
+            let tap = (rng.below(2) == 0).then(|| random_action(rng, keys));
+            let mut bindings = Bindings::new();
+            for _ in 0..rng.below(7) {
+                bindings.insert(*rng.pick(keys), random_action(rng, keys));
+            }
+            profile.function_keys.push(FunctionKey { hold, tap, keys: bindings });
+        }
+        for _ in 0..rng.below(7) {
+            profile.keys.insert(*rng.pick(keys), random_action(rng, keys));
+        }
+        profile
+    }
+
+    /// One random case: a random profile and about 60 events. About one event in four repeats a
+    /// key that is already down. Returns the keys still held by Windows after every physical
+    /// key is released, the modifiers the mapper still believes, and how many times a function
+    /// key was active while a changed key was pressed.
+    fn random_case(rng: &mut Rng, keys: &[Key], release_all: bool) -> (Vec<Key>, Mods, u64) {
+        let profile = random_profile(rng, keys);
+        let mut mapper = Mapper::new(&profile);
+        let mut windows = Windows::new();
+        // Physical keys currently down, so events can press, repeat, or release them.
+        let mut physical: Vec<Key> = Vec::new();
+        let mut now: u32 = 0;
+        let mut meets = 0u64;
+        for _ in 0..60 {
+            now = now.wrapping_add(rng.below(400) as u32);
+            // About one event in four repeats a key that is already down.
+            let k = if !physical.is_empty() && rng.below(4) == 0 { *rng.pick(&physical) } else { *rng.pick(keys) };
+            let down = physical.is_empty() || rng.below(3) != 0;
+            if down && !physical.contains(&k) && !mapper.active.is_empty() && mapper.resolve(k).is_some() {
+                meets += 1;
+            }
+            let mut out = Vec::new();
+            if !mapper.event(k, down, now, &mut out) {
+                windows.apply(k, down);
+            }
+            for o in out {
+                windows.apply(o.key, o.down);
+            }
+            if down && !physical.contains(&k) {
+                physical.push(k);
+            } else if !down {
+                physical.retain(|p| *p != k);
+            }
+            if release_all && rng.below(20) == 0 {
+                let mut out = Vec::new();
+                mapper.release_all(&mut out);
+                for o in out {
+                    windows.apply(o.key, o.down);
+                }
+            }
+        }
+        // Let go of every physical key.
+        for k in physical {
+            now = now.wrapping_add(rng.below(100) as u32);
+            let mut out = Vec::new();
+            if !mapper.event(k, false, now, &mut out) {
+                windows.apply(k, false);
+            }
+            for o in out {
+                windows.apply(o.key, o.down);
+            }
+        }
+        (windows.held(), mapper.modifiers(), meets)
+    }
+
+    #[test]
+    fn random_key_streams_never_leave_a_key_stuck() {
+        let seed: u64 = 0x0123_4567_89AB_CDEF;
+        let keys = pool();
+        let mut rng = Rng::new(seed);
+        let mut meets = 0u64;
+        for case in 0..2000 {
+            let (held, mods, m) = random_case(&mut rng, &keys, false);
+            assert!(held.is_empty(), "seed {seed}, case {case}: stuck keys {held:?}");
+            assert_eq!(mods, Mods::NONE, "seed {seed}, case {case}: modifiers still held {mods:?}");
+            meets += m;
+        }
+        // The cases must reach the interesting state, not just coast.
+        assert!(meets > 2000, "only {meets} presses of a changed key under a function key");
+    }
+
+    #[test]
+    fn random_release_all_never_leaves_a_key_stuck() {
+        let seed: u64 = 0x1111_2222_3333_4444;
+        let keys = pool();
+        let mut rng = Rng::new(seed);
+        let mut meets = 0u64;
+        for case in 0..2000 {
+            let (held, mods, m) = random_case(&mut rng, &keys, true);
+            assert!(held.is_empty(), "seed {seed}, case {case}: stuck keys {held:?}");
+            assert_eq!(mods, Mods::NONE, "seed {seed}, case {case}: modifiers still held {mods:?}");
+            meets += m;
+        }
+        assert!(meets > 2000, "only {meets} presses of a changed key under a function key");
     }
 }

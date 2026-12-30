@@ -94,4 +94,50 @@ mod tests {
         assert!(Profile::from_json(r#"{"keyboard":{"size":"60%","shape":"ANSI"},"keys":{"A":"Nope"}}"#).is_err());
         assert!(Profile::from_json("").is_err());
     }
+
+    #[test]
+    fn random_bytes_never_panic() {
+        let mut rng = crate::Rng::new(0x5A5A_1234);
+        for _ in 0..1000 {
+            let n = rng.below(200);
+            let mut text = vec![0u8; n];
+            for b in &mut text {
+                *b = rng.below(256) as u8;
+            }
+            // Must not panic; errors are fine.
+            let _ = Profile::from_json(&String::from_utf8_lossy(&text));
+        }
+    }
+
+    #[test]
+    fn edited_valid_profiles_never_panic_and_round_trip() {
+        let mut rng = crate::Rng::new(0xC0FF_EE01);
+        let base = Profile::starter();
+        let valid = base.to_json();
+        for _ in 0..1000 {
+            let mut bytes = valid.as_bytes().to_vec();
+            let edits = rng.below(8);
+            for _ in 0..edits {
+                if bytes.is_empty() {
+                    break;
+                }
+                let i = rng.below(bytes.len());
+                match rng.below(3) {
+                    0 => bytes[i] = rng.below(256) as u8, // change a byte
+                    1 => {
+                        bytes.remove(i); // remove a byte
+                    }
+                    _ => {
+                        bytes.insert(i, rng.below(256) as u8); // repeat a byte
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if let Ok(p) = Profile::from_json(&text) {
+                // Whatever it accepts must survive a round trip unchanged.
+                let round = Profile::from_json(&p.to_json());
+                assert_eq!(round, Ok(p), "{text}");
+            }
+        }
+    }
 }
