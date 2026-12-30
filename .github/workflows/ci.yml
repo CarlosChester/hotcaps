@@ -46,6 +46,23 @@ jobs:
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
       - run: ${{ matrix.run }}
         shell: bash
+      - name: Build the installer
+        if: matrix.name == 'app'
+        run: |
+          bash installer/licenses.sh
+          version=$(cargo pkgid -p layerkey | sed 's/.*[#@]//')
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" installer/layerkey.iss
+          cd target/installer && sha256sum Layerkey-Setup.exe | tee Layerkey-Setup.exe.sha256
+        shell: bash
+      - name: Test the installer
+        if: matrix.name == 'app'
+        run: ./installer/test.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'app'
+        with:
+          name: installer
+          path: target/installer
       # The pictures show what changed when a screenshot test fails.
       - uses: actions/upload-artifact@v4
         if: failure() && matrix.name == 'test'

@@ -74,10 +74,10 @@ impl Rig {
         store.save("Test", &profile).expect("the profile saves");
         store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
 
-        let engine = std::process::Command::new(env!("CARGO_BIN_EXE_layerkey"))
-            .env("APPDATA", &folder)
-            .spawn()
-            .expect("the engine binary starts");
+        // The test of the installer runs the installed engine.
+        let program = env::var("LAYERKEY_EXE").unwrap_or(env!("CARGO_BIN_EXE_layerkey").into());
+        let engine =
+            std::process::Command::new(program).env("APPDATA", &folder).spawn().expect("the engine binary starts");
         // From here on, a panic drops the rig, which stops the engine.
         let mut rig = Rig { _lock: lock, folder, store, engine, window: null_mut() };
         wait_for_engine();
