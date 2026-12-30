@@ -11,7 +11,7 @@ mod profiles;
 mod record;
 mod theme;
 
-use eframe::egui;
+use eframe::{egui, egui_wgpu::WgpuSetup};
 use layerkey_core::store::Store;
 use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, label, reload_engine, wide};
 use std::ptr::{null, null_mut};
@@ -54,7 +54,12 @@ fn already_open() -> bool {
 fn run() -> eframe::Result {
     let viewport =
         egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 620.0]);
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, ..Default::default() };
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        // A keyboard picture doesn't need the fast graphics card of a laptop.
+        setup.power_preference = wgpu::PowerPreference::LowPower;
+    }
     eframe::run_native(
         EDITOR_TITLE,
         options,

@@ -3,14 +3,15 @@
 
 mod common;
 
-use common::Rig;
+use common::{Rig, memory_of};
 use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, wide};
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -34,6 +35,18 @@ impl Editor {
             sleep(Duration::from_millis(5));
         }
         panic!("the editor did not open");
+    }
+
+    /// The memory that only the editor uses, in MB.
+    fn memory(&self) -> usize {
+        unsafe {
+            let mut id = 0;
+            GetWindowThreadProcessId(self.0, &mut id);
+            let program = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+            let (private, _) = memory_of(program);
+            CloseHandle(program);
+            private / (1024 * 1024)
+        }
     }
 
     /// Clicks the switch, which is at the right end of the bar.
@@ -122,6 +135,7 @@ fn the_tray_opens_one_editor_and_its_changes_reach_the_keys() {
     let editor = Editor::wait();
     println!("the editor opened in {} ms", start.elapsed().as_millis());
     sleep(Duration::from_secs(2));
+    println!("the editor uses {} MB of memory", editor.memory());
     assert_eq!(editors().len(), 1, "a double-click opens one editor");
 
     for on in [false, true] {

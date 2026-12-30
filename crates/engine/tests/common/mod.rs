@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
@@ -187,14 +187,7 @@ impl Rig {
 
     /// Private bytes and working set of the running engine, from `K32GetProcessMemoryInfo`.
     pub fn memory(&self) -> (usize, usize) {
-        let mut counters = unsafe { zeroed::<PROCESS_MEMORY_COUNTERS_EX>() };
-        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        let engine = self.engine.as_raw_handle();
-        let ok = unsafe {
-            K32GetProcessMemoryInfo(engine, (&raw mut counters).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32)
-        };
-        assert!(ok != 0, "can't read the engine's memory");
-        (counters.PrivateUsage, counters.WorkingSetSize)
+        memory_of(self.engine.as_raw_handle())
     }
 
     /// CPU time of the running engine, kernel plus user, from `GetProcessTimes`.
@@ -266,7 +259,16 @@ impl Drop for Rig {
     }
 }
 
-/// The one function that calls `SendInput`. Everything but the releases in `Drop` goes through
+/// Private bytes and working set of a program.
+pub fn memory_of(program: HANDLE) -> (usize, usize) {
+    let mut counters = unsafe { zeroed::<PROCESS_MEMORY_COUNTERS_EX>() };
+    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let ok = unsafe { K32GetProcessMemoryInfo(program, (&raw mut counters).cast(), counters.cb) };
+    assert!(ok != 0, "can't read the program's memory");
+    (counters.PrivateUsage, counters.WorkingSetSize)
+}
+
+/// The one function that sends keys. Everything but the releases in `Drop` goes through
 /// `Rig::send`, which checks the window in front first.
 fn inject(k: Key, down: bool) {
     let info = k.info();

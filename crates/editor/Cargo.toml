@@ -7,7 +7,9 @@ edition.workspace = true
 layerkey-core.workspace = true
 windows-sys.workspace = true
 # accesskit makes the editor work with screen readers. The tests also use it to find buttons.
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "wgpu_no_default_features"] }
+# DirectX 12 is part of Windows and also works without a graphics card, unlike OpenGL.
+wgpu = { version = "30", default-features = false, features = ["dx12", "wgsl"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }
