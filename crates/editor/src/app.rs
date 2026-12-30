@@ -1,7 +1,7 @@
-//! The whole window: the bar at the top, and the keyboard below it.
+//! The whole window: the bar at the top, then the keyboard and the panel that changes a key.
 
-use crate::{bar, keyboard, model::Model, theme};
-use eframe::egui::{CentralPanel, Context, Frame, Margin, Panel, Stroke, Ui};
+use crate::{bar, keyboard, model::Model, panel, theme};
+use eframe::egui::{CentralPanel, Context, Frame, Margin, Panel, ScrollArea, Stroke, Ui};
 use layerkey_core::keys::Key;
 
 pub struct App {
@@ -10,12 +10,13 @@ pub struct App {
     label: fn(Key) -> String,
     /// "Add function key" was clicked, and the next key that is clicked becomes one.
     adding: bool,
+    panel: panel::State,
 }
 
 impl App {
     pub fn new(ctx: &Context, model: Model, label: fn(Key) -> String) -> Self {
         theme::install(ctx);
-        App { model, label, adding: false }
+        App { model, label, adding: false, panel: Default::default() }
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -27,9 +28,13 @@ impl App {
             bar::top(ui, &mut self.model);
         });
         CentralPanel::default().show(ui, |ui| {
-            bar::error(ui, &self.model);
-            bar::layers(ui, &mut self.model, self.label, &mut self.adding);
-            keyboard::show(ui, &mut self.model, self.label, &mut self.adding);
+            // In a low window, everything below the bar scrolls.
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                bar::error(ui, &self.model);
+                bar::layers(ui, &mut self.model, self.label, &mut self.adding);
+                keyboard::show(ui, &mut self.model, self.label, &mut self.adding);
+                panel::show(ui, &mut self.model, self.label, self.adding, &mut self.panel);
+            });
         });
     }
 }
@@ -45,10 +50,10 @@ mod tests {
     use super::*;
     use crate::model::Layer;
     use crate::model::tests::{TempDir, store, temp};
-    use eframe::egui::{self, Modifiers};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use eframe::egui::{self, Modifiers, accesskit::Toggled};
+    use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
     use layerkey_core::keyboard::{Keyboard, Shape, Size};
-    use layerkey_core::keys::key;
+    use layerkey_core::keys::{Action, key};
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     /// Windows' software renderer crashes when several windows draw at once, so tests take turns.
@@ -197,10 +202,259 @@ mod tests {
         editor.set_size(egui::vec2(900.0, 620.0));
         editor.run();
         for name in ["Hold Caps Lock", "Hold Right Shift", "+ Add function key", "Undo", "Layerkey is on"] {
-            let rect = editor.get_by_label(name).rect();
-            assert!(rect.left() >= 0.0 && rect.right() <= 900.0, "{name}: {rect:?}");
+            // The panel's title can say the same as a tab, so all with the name are checked.
+            for found in editor.get_all_by_label(name) {
+                let rect = found.rect();
+                assert!(rect.left() >= 0.0 && rect.right() <= 900.0, "{name}: {rect:?}");
+            }
         }
         editor.snapshot("small-window");
+    }
+
+    fn click(editor: &mut Harness<'static, App>, name: &str) {
+        editor.get_by_label(name).click();
+        editor.run();
+    }
+
+    /// What the key does on the layer that is shown.
+    fn does(editor: &Harness<'static, App>, id: &str) -> Option<Action> {
+        editor.state().model.action(key(id))
+    }
+
+    fn action(text: &str) -> Option<Action> {
+        Some(text.parse().unwrap())
+    }
+
+    /// Whether the button tells screen readers that it is on or chosen.
+    fn is_on(editor: &Harness<'static, App>, name: &str) -> bool {
+        editor.get_by_label(name).accesskit_node().toggled() == Some(Toggled::True)
+    }
+
+    #[test]
+    fn a_shortcut_is_saved_once_when_its_key_is_chosen() {
+        let (_kept, mut editor) = editor();
+        let before = editor.state().model.profile().clone();
+        click(&mut editor, "T");
+        click(&mut editor, "Ctrl");
+        click(&mut editor, "Shift");
+        assert!(is_on(&editor, "Ctrl") && is_on(&editor, "Shift") && !is_on(&editor, "Alt"));
+        assert_eq!(editor.state().model.profile(), &before, "no key is chosen yet");
+
+        click(&mut editor, "Key: none");
+        click(&mut editor, "Use A");
+        assert_eq!(does(&editor, "T"), action("Ctrl+Shift+A"));
+        assert!(editor.query_by_label("Use A").is_none(), "the popup closed");
+        assert!(is_on(&editor, "Ctrl") && is_on(&editor, "Key: A"));
+
+        click(&mut editor, "Undo");
+        assert_eq!(editor.state().model.profile(), &before);
+        assert!(!editor.state().model.can_undo(), "it was one step");
+        assert!(!is_on(&editor, "Ctrl"));
+    }
+
+    #[test]
+    fn a_modifier_can_be_turned_off() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "4, does Alt F4");
+        assert!(is_on(&editor, "Alt") && is_on(&editor, "Key: F4"));
+        click(&mut editor, "Alt");
+        assert_eq!(does(&editor, "4"), action("F4"));
+        assert!(!is_on(&editor, "Alt"));
+        click(&mut editor, "Win");
+        assert_eq!(does(&editor, "4"), action("Win+F4"), "it is saved at once");
+    }
+
+    #[test]
+    fn media_turn_off_and_clear_save() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "T");
+        click(&mut editor, "Ctrl");
+        click(&mut editor, "Media");
+        click(&mut editor, "Vol +");
+        assert_eq!(does(&editor, "T"), action("VolumeUp"), "without modifiers");
+        assert!(is_on(&editor, "Vol +") && !is_on(&editor, "Mute"));
+
+        click(&mut editor, "Turn off");
+        editor.get_by_label("This key does nothing while it is turned off.");
+        click(&mut editor, "Turn off this key");
+        assert_eq!(does(&editor, "T"), Some(Action::Off));
+        editor.get_by_label("This key is turned off.");
+        assert!(editor.query_by_label("Turn off this key").is_none());
+
+        click(&mut editor, "Clear");
+        assert_eq!(does(&editor, "T"), None);
+        editor.get_by_label("Keeps its normal job");
+        assert!(editor.get_by_label("Clear").accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn the_panel_opens_at_the_tab_that_fits() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "Space, does Play / Pause");
+        assert!(is_on(&editor, "Media") && is_on(&editor, "Play / Pause"));
+        editor.state_mut().model.set(key("T"), Some(Action::Off));
+        editor.run();
+        click(&mut editor, "T, does Off");
+        assert!(is_on(&editor, "Turn off"));
+        editor.get_by_label("This key is turned off.");
+        click(&mut editor, "4, does Alt F4");
+        assert!(is_on(&editor, "Key or shortcut"));
+    }
+
+    #[test]
+    fn undo_changes_what_the_panel_shows() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "4, does Alt F4");
+        click(&mut editor, "Alt");
+        click(&mut editor, "Undo");
+        assert!(is_on(&editor, "Alt"));
+        editor.get_by_label("Sends Alt F4");
+        click(&mut editor, "Redo");
+        assert!(!is_on(&editor, "Alt"));
+        editor.get_by_label("Sends F4");
+
+        click(&mut editor, "Media");
+        click(&mut editor, "Mute");
+        click(&mut editor, "Undo");
+        assert!(is_on(&editor, "Key or shortcut") && is_on(&editor, "Key: F4"));
+        click(&mut editor, "Redo");
+        assert!(is_on(&editor, "Media") && is_on(&editor, "Mute"));
+    }
+
+    #[test]
+    fn looking_around_changes_nothing() {
+        let (_kept, mut editor) = editor();
+        let before = editor.state().model.profile().clone();
+        click(&mut editor, "4, does Alt F4");
+        for name in ["Media", "Turn off", "Key or shortcut", "Key: F4"] {
+            click(&mut editor, name);
+        }
+        editor.get_by_label("Use Number pad 1");
+        editor.key_press(egui::Key::Escape);
+        editor.run();
+        assert!(editor.query_by_label("Use Number pad 1").is_none(), "Esc closes the popup");
+        click(&mut editor, "T");
+        click(&mut editor, "Space, does Play / Pause");
+        assert_eq!(editor.state().model.profile(), &before);
+        assert!(!editor.state().model.can_undo());
+    }
+
+    #[test]
+    fn selecting_another_key_forgets_the_modifiers() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "T");
+        click(&mut editor, "Ctrl");
+        click(&mut editor, "Y");
+        assert!(!is_on(&editor, "Ctrl"));
+        click(&mut editor, "T");
+        assert!(!is_on(&editor, "Ctrl"));
+        click(&mut editor, "Key: none");
+        click(&mut editor, "Use A");
+        assert_eq!(does(&editor, "T"), action("A"));
+    }
+
+    #[test]
+    fn a_quick_press_can_be_chosen_and_the_function_key_removed() {
+        let (_kept, mut editor) = editor();
+        let tap = |editor: &Harness<'static, App>| editor.state().model.profile().function_keys[0].tap;
+        click(&mut editor, "On its own: Nothing");
+        assert!(is_on(&editor, "Nothing"));
+        // Far down in the popup, so it has to scroll there first.
+        editor.get_by_label("Use Left Shift").scroll_to_me();
+        editor.run();
+        click(&mut editor, "Use Left Shift");
+        assert_eq!(tap(&editor), action("LeftShift"));
+        click(&mut editor, "On its own: Shift");
+        click(&mut editor, "Nothing");
+        assert_eq!(tap(&editor), None);
+
+        let before = editor.state().model.profile().clone();
+        click(&mut editor, "Remove function key");
+        assert!(editor.state().model.profile().function_keys.is_empty());
+        editor.get_by_label("Click a key on the keyboard to change what it does.");
+        click(&mut editor, "Undo");
+        assert_eq!(editor.state().model.profile(), &before);
+    }
+
+    #[test]
+    fn every_button_has_its_own_name() {
+        let (_kept, mut editor) = editor();
+        for opener in ["On its own: Nothing", "Key: none"] {
+            click(&mut editor, opener);
+            let mut names: Vec<String> = editor
+                .get_all_by_role(egui::Role::Button)
+                .filter_map(|button| button.accesskit_node().label())
+                .collect();
+            let count = names.len();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), count, "{names:?}");
+            editor.key_press(egui::Key::Escape);
+            editor.run();
+            editor.state_mut().model.select(Some(key("T")));
+            editor.run();
+        }
+    }
+
+    #[test]
+    fn the_panel_works_with_the_keyboard_alone() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "T");
+        let press = |editor: &mut Harness<'static, App>, name: &str, with: egui::Key| {
+            editor.get_by_label(name).focus();
+            editor.run();
+            editor.key_press(with);
+            editor.run();
+        };
+        press(&mut editor, "Ctrl", egui::Key::Space);
+        press(&mut editor, "Key: none", egui::Key::Enter);
+        press(&mut editor, "Use A", egui::Key::Space);
+        assert_eq!(does(&editor, "T"), action("Ctrl+A"));
+        assert!(editor.query_by_label("Use A").is_none(), "the popup closed");
+
+        // From the key button, Tab leads into the popup.
+        press(&mut editor, "Key: A", egui::Key::Enter);
+        editor.get_by_label("Key: A").focus();
+        editor.run();
+        editor.key_press(egui::Key::Tab);
+        editor.run();
+        assert!(editor.get_by_label("Use Esc").accesskit_node().is_focused());
+    }
+
+    #[test]
+    fn pictures_of_the_panel() {
+        let (_kept, mut editor) = editor();
+        editor.snapshot("panel-function-key");
+        click(&mut editor, "4, does Alt F4");
+        editor.snapshot("panel-shortcut");
+        click(&mut editor, "Key: F4");
+        editor.snapshot("panel-choose-key");
+        editor.key_press(egui::Key::Escape);
+        editor.run();
+        click(&mut editor, "Space, does Play / Pause");
+        editor.snapshot("panel-media");
+        click(&mut editor, "Turn off");
+        click(&mut editor, "Turn off this key");
+        editor.snapshot("panel-off");
+        click(&mut editor, "Undo");
+        editor.set_size(egui::vec2(900.0, 620.0));
+        editor.run();
+        click(&mut editor, "4, does Alt F4");
+        editor.snapshot("panel-small-window");
+    }
+
+    #[test]
+    fn the_panel_scrolls_into_view_in_a_low_window() {
+        let (_kept, mut editor) = editor();
+        for id in ["RightAlt", "Tab", "RightCtrl", "Space", "RightShift"] {
+            editor.state_mut().model.add_function_key(key(id));
+        }
+        editor.set_size(egui::vec2(900.0, 620.0));
+        editor.run();
+        assert!(editor.get_by_label("Remove function key").rect().bottom() > 620.0, "too low at first");
+        editor.get_by_label("Remove function key").scroll_to_me();
+        editor.run();
+        assert!(editor.get_by_label("Remove function key").rect().bottom() <= 620.0);
     }
 
     #[test]

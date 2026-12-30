@@ -19,6 +19,8 @@ pub const TEXT: Color32 = rgb(0x1D2126);
 pub const QUIET: Color32 = rgb(0x4A525B);
 /// The tab of the function key that is shown. The same color as that key.
 pub const ACCENT: Color32 = rgb(0xD9501E);
+/// Behind a button of the panel that is on or chosen.
+pub const CHOSEN: Color32 = rgb(0xFFF4EF);
 /// The switch and its text while Layerkey is on.
 pub const ON: Color32 = rgb(0x2F8A50);
 pub const ON_TEXT: Color32 = rgb(0x23703F);
@@ -101,5 +103,9 @@ pub fn install(ctx: &Context) {
         style.text_styles.insert(TextStyle::Button, semibold(14.0));
         style.spacing.button_padding = vec2(14.0, 6.0);
         style.spacing.interact_size.y = 34.0;
+        // A thin scroll bar shows that there is more, also while the mouse is elsewhere.
+        style.spacing.scroll.floating_width = 4.0;
+        style.spacing.scroll.foreground_color = true;
+        style.spacing.scroll.dormant_handle_opacity = 0.4;
     });
 }

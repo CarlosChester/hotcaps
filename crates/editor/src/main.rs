@@ -5,6 +5,7 @@ mod app;
 mod bar;
 mod keyboard;
 mod model;
+mod panel;
 mod theme;
 
 use eframe::egui;

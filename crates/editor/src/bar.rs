@@ -74,9 +74,9 @@ fn switch(ui: &mut Ui, on: bool) -> bool {
 }
 
 /// A column as wide as the keyboard, in the center of the window.
-fn column(ui: &mut Ui, model: &Model, add: impl FnOnce(&mut Ui)) {
+pub fn column(ui: &mut Ui, drawn: Keyboard, add: impl FnOnce(&mut Ui)) {
     let room = ui.available_rect_before_wrap();
-    let width = keyboard::width(model.profile().keyboard, room.width());
+    let width = keyboard::width(drawn, room.width());
     let column = Rect::from_min_size(pos2(room.center().x - width / 2.0, room.top()), vec2(width, room.height()));
     ui.scope_builder(UiBuilder::new().max_rect(column), add);
 }
@@ -85,7 +85,7 @@ fn column(ui: &mut Ui, model: &Model, add: impl FnOnce(&mut Ui)) {
 pub fn error(ui: &mut Ui, model: &Model) {
     let Some(message) = model.error() else { return };
     ui.add_space(16.0);
-    column(ui, model, |ui| {
+    column(ui, model.profile().keyboard, |ui| {
         Frame::new().fill(theme::ERROR_SURFACE).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(
             ui,
             |ui| {
@@ -110,7 +110,7 @@ pub fn layers(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, adding: 
     let mut chosen = None;
     let mut add_clicked = false;
     ui.add_space(24.0);
-    column(ui, model, |ui| {
+    column(ui, model.profile().keyboard, |ui| {
         let right = ui.max_rect().right();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
