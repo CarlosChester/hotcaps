@@ -1,0 +1,8 @@
+[package]
+name = "layerkey"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+layerkey-core.workspace = true
+windows-sys.workspace = true
