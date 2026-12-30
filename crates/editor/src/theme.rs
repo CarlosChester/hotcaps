@@ -12,8 +12,29 @@ pub const SURFACE: Color32 = rgb(0xF8F9FA);
 pub const LINE: Color32 = rgb(0xD6DADE);
 pub const TEXT: Color32 = rgb(0x1D2126);
 
+/// The panel behind the keys.
+pub const BOARD: Color32 = rgb(0xC9CED4);
+
+/// The colors of one key.
+#[derive(Clone, Copy)]
+pub struct KeyColors {
+    pub fill: Color32,
+    pub shadow: Color32,
+    pub name: Color32,
+    /// The text that says what the key does.
+    pub action: Color32,
+}
+/// A key that keeps its normal job.
+pub const PLAIN: KeyColors =
+    KeyColors { fill: rgb(0xE6E9EC), shadow: rgb(0xA9B0B8), name: rgb(0x59616A), action: rgb(0xB63D10) };
+/// A key that is changed on the layer that is shown.
+pub const CHANGED: KeyColors =
+    KeyColors { fill: rgb(0xFBFCFC), shadow: rgb(0xA9B0B8), name: rgb(0x6A727B), action: rgb(0xB63D10) };
+/// The function key whose layer is shown.
+pub const HELD: KeyColors =
+    KeyColors { fill: rgb(0xD9501E), shadow: rgb(0x96330E), name: Color32::WHITE, action: Color32::WHITE };
+
 /// Text in the regular weight.
-#[expect(dead_code, reason = "the keyboard picture will use it")]
 pub fn regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }

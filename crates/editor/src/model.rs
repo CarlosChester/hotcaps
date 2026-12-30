@@ -309,7 +309,7 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use layerkey_core::keyboard::{Shape, Size};
     use layerkey_core::keys::{Mods, key};
@@ -327,7 +327,7 @@ mod tests {
     }
 
     /// A temporary folder of its own, removed when the guard drops.
-    struct TempDir(std::path::PathBuf);
+    pub struct TempDir(std::path::PathBuf);
     impl TempDir {
         fn path(&self) -> &std::path::Path {
             &self.0
@@ -339,7 +339,7 @@ mod tests {
         }
     }
 
-    fn temp() -> TempDir {
+    pub fn temp() -> TempDir {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("layerkey-model-{}-{n}", std::process::id()));
@@ -348,7 +348,7 @@ mod tests {
         TempDir(dir)
     }
 
-    fn store(temp: &TempDir) -> Store {
+    pub fn store(temp: &TempDir) -> Store {
         Store::at(temp.path().to_path_buf()).unwrap()
     }
 
