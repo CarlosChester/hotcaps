@@ -3,9 +3,6 @@
 //! Nothing here draws. The window asks the model what is shown and asks it to change things, and
 //! the model keeps the profile file on disk in step, then tells the engine to reload.
 
-// Until the window uses all of it.
-#![allow(dead_code)]
-
 use layerkey_core::keyboard::{Keyboard, Shape, Size};
 use layerkey_core::keys::{Action, Key};
 use layerkey_core::profile::{FunctionKey, Profile};
@@ -16,6 +13,7 @@ use std::io::ErrorKind;
 const MAX_STEPS: usize = 100;
 
 const SETTINGS_ERROR: &str = "Your change isn't saved: the settings could not be written.";
+const EXPORT_ERROR: &str = "The file can't be saved";
 
 /// The layer a key's action is read from. The normal keys, or the keys of one function key.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -172,7 +170,20 @@ impl Model {
         if self.broken {
             return Err("This profile can't be read, so it can't be exported.".into());
         }
-        std::fs::write(path, self.profile.to_json()).map_err(|e| format!("The file can't be saved: {e}"))
+        std::fs::write(path, self.profile.to_json()).map_err(|e| format!("{EXPORT_ERROR}: {e}"))
+    }
+
+    /// Exports, and if that fails says why, where the other errors are shown.
+    pub fn export_and_report(&mut self, path: &std::path::Path) {
+        match self.export(path) {
+            Err(e) => self.error = Some(e),
+            // The message of an export that failed before has nothing left to say.
+            Ok(()) => {
+                if self.error.as_ref().is_some_and(|error| error.starts_with(EXPORT_ERROR)) {
+                    self.error = None;
+                }
+            }
+        }
     }
 
     pub fn layer(&self) -> Layer {

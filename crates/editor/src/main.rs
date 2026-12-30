@@ -3,9 +3,11 @@
 
 mod app;
 mod bar;
+mod files;
 mod keyboard;
 mod model;
 mod panel;
+mod profiles;
 mod record;
 mod theme;
 
@@ -26,7 +28,7 @@ fn main() -> eframe::Result {
                 reload_engine();
             };
             let model = model::Model::open(Store::open()?, notify);
-            Ok(Box::new(app::App::new(&cc.egui_ctx, model, label)))
+            Ok(Box::new(app::App::new(&cc.egui_ctx, model, label, files::WINDOWS)))
         }),
     )
 }

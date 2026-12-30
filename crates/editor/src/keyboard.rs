@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, adding: &m
     let mut keys = Vec::with_capacity(caps.len());
     for (index, cap) in caps.iter().enumerate() {
         let rect = place(cap.x, cap.y, cap.w, cap.h);
-        let can_click = cap.key.is_some() && cap.key != held;
+        let can_click = cap.key.is_some() && cap.key != held && !model.broken();
         let sense = if can_click { Sense::click() } else { Sense::hover() };
         let response = ui.interact(rect, ui.scope_id().with(("key", index)), sense);
         if can_click && response.clicked() {

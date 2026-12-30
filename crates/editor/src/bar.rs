@@ -1,39 +1,56 @@
 //! What is above the keyboard: the bar at the top, a message if something is wrong, and the layers.
 
 use crate::model::{Layer, Model};
-use crate::{keyboard, theme};
+use crate::{keyboard, profiles, theme};
 use eframe::egui::{
     self, Align, Button, Color32, Frame, Layout, Margin, Modifiers, Rect, Response, RichText, Role, Sense, Stroke,
-    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    StrokeKind, TextStyle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use layerkey_core::keyboard::{Keyboard, Shape, Size};
 use layerkey_core::keys::Key;
 
-/// The bar: the name of the app, the keyboard menu, undo and redo, and the switch.
-pub fn top(ui: &mut Ui, model: &mut Model) {
-    let pressed = |ui: &mut Ui, key| ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
+/// The room that undo, redo and the switch need at the right end of the bar.
+const RIGHT: f32 = 250.0;
+
+/// The bar: the name of the app, the profile and keyboard menus, undo and redo, and the switch.
+/// While a dialog is open, Ctrl+Z and Ctrl+Y belong to its text field.
+pub fn top(ui: &mut Ui, model: &mut Model, in_dialog: bool) -> Option<profiles::Command> {
+    let pressed = |ui: &mut Ui, key| !in_dialog && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
     let mut undo = pressed(ui, egui::Key::Z);
     let mut redo = pressed(ui, egui::Key::Y);
 
+    let mut command = None;
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.label(RichText::new("Layerkey").font(theme::semibold(16.0)));
         ui.add_space(20.0);
         let mut keyboard = model.profile().keyboard;
         let text = format!("Keyboard: {}, {}", keyboard.size.label(), keyboard.shape.label());
-        ui.menu_button(text, |ui| {
-            for size in Size::ALL {
-                if ui.selectable_label(keyboard.size == size, size.label()).clicked() {
-                    keyboard = Keyboard { size, ..keyboard };
+
+        // The name of the profile gets what the rest of the bar leaves over.
+        let font = TextStyle::Body.resolve(ui.style());
+        let other = ui.painter().layout_no_wrap(text.clone(), font, theme::TEXT).size().x;
+        let padding = 2.0 * ui.spacing().button_padding.x;
+        let room = ui.available_width() - other - 2.0 * padding - ui.spacing().item_spacing.x - RIGHT;
+        command = profiles::menu(ui, model, room);
+
+        if model.broken() {
+            ui.add_enabled(false, Button::new(text));
+        } else {
+            ui.menu_button(text, |ui| {
+                for size in Size::ALL {
+                    if ui.selectable_label(keyboard.size == size, size.label()).clicked() {
+                        keyboard = Keyboard { size, ..keyboard };
+                    }
                 }
-            }
-            ui.separator();
-            for shape in Shape::ALL {
-                if ui.selectable_label(keyboard.shape == shape, shape.label()).clicked() {
-                    keyboard = Keyboard { shape, ..keyboard };
+                ui.separator();
+                for shape in Shape::ALL {
+                    if ui.selectable_label(keyboard.shape == shape, shape.label()).clicked() {
+                        keyboard = Keyboard { shape, ..keyboard };
+                    }
                 }
-            }
-        });
-        model.set_keyboard(keyboard);
+            });
+            model.set_keyboard(keyboard);
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let on = model.settings().on;
@@ -51,6 +68,7 @@ pub fn top(ui: &mut Ui, model: &mut Model) {
     if redo {
         model.redo();
     }
+    command
 }
 
 /// The switch: the word "On" or "Off" next to the rounded shape, all one thing to click.

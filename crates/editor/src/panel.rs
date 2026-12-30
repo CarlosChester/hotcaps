@@ -15,7 +15,7 @@ const LEFT: f32 = 270.0;
 /// The height of the buttons that say what a key sends.
 const TALL: f32 = 42.0;
 /// The height of the tabs and the other buttons, and of the keys in the popup.
-const NORMAL: f32 = 34.0;
+pub const NORMAL: f32 = 34.0;
 const SMALL: f32 = 30.0;
 
 /// What the panel keeps between frames.
@@ -28,6 +28,13 @@ pub struct State {
     mods: Mods,
     /// Exists while a shortcut is recorded, and until its last key is let go.
     recorder: Option<Recorder>,
+}
+
+impl State {
+    /// Stops listening for a shortcut, so keys are typed as usual again.
+    pub fn stop_recording(&mut self) {
+        self.recorder = None;
+    }
 }
 
 /// A change to `action` that the panel didn't make is undo or redo.
@@ -355,18 +362,18 @@ fn keys(ui: &mut Ui, label: fn(Key) -> String, current: Option<Key>, with_nothin
 }
 
 /// The name of a key for screen readers, which can't see that it is on the number pad.
-fn spoken_name(key: Key, label: fn(Key) -> String) -> String {
+pub fn spoken_name(key: Key, label: fn(Key) -> String) -> String {
     match key.info().group {
         Group::Numpad => format!("Number pad {}", label(key)),
         _ => keyboard::full_name(key, label),
     }
 }
 
-fn title(ui: &mut Ui, text: &str) {
+pub fn title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::semibold(17.0)));
 }
 
-fn quiet(ui: &mut Ui, text: &str) {
+pub fn quiet(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(theme::QUIET));
 }
 
@@ -384,13 +391,15 @@ fn row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 /// How a button looks.
 #[derive(Clone, Copy, PartialEq)]
-enum Look {
+pub enum Look {
     Plain,
     Disabled,
     /// A modifier that is on, or the key that is chosen.
     Chosen,
     OpenTab,
     Tab,
+    /// The main button of a dialog.
+    Primary,
 }
 
 impl Look {
@@ -406,11 +415,17 @@ fn plain(ui: &mut Ui, text: &str) -> Response {
     response
 }
 
-/// Draws one button of the panel. The caller says what screen readers are told.
-fn button(ui: &mut Ui, text: &str, look: Look, height: f32) -> Response {
+/// How wide `button` draws a text.
+pub fn width(ui: &Ui, text: &str, height: f32) -> f32 {
+    let galley = ui.painter().layout_no_wrap(text.into(), theme::semibold(14.0), Color32::PLACEHOLDER);
+    (galley.size().x + height * 0.7).max(height)
+}
+
+/// Draws one button of the panel or of a dialog. The caller says what screen readers are told.
+pub fn button(ui: &mut Ui, text: &str, look: Look, height: f32) -> Response {
     // The placeholder color is replaced when the text is painted.
     let galley = ui.painter().layout_no_wrap(text.into(), theme::semibold(14.0), Color32::PLACEHOLDER);
-    let width = (galley.size().x + height * 0.7).max(height);
+    let width = width(ui, text, height);
     let sense = if look == Look::Disabled { Sense::hover() } else { Sense::click() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
     // Tab can reach a button that is scrolled out of sight.
@@ -430,6 +445,7 @@ fn button(ui: &mut Ui, text: &str, look: Look, height: f32) -> Response {
         Look::OpenTab => (theme::TEXT, Stroke::NONE, Color32::WHITE),
         Look::Tab if response.hovered() => (Color32::TRANSPARENT, Stroke::NONE, theme::TEXT),
         Look::Tab => (Color32::TRANSPARENT, Stroke::NONE, theme::QUIET),
+        Look::Primary => (theme::ACCENT, Stroke::NONE, Color32::WHITE),
     };
     ui.painter().rect(rect, 7.0, fill, line, StrokeKind::Inside);
     if response.has_focus() {
