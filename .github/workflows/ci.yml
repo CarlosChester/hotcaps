@@ -30,7 +30,7 @@ jobs:
             run: cargo test --workspace --locked && cargo test -p layerkey-editor --locked -- --ignored --test-threads=1
           - name: app
             # The real engine opens the real editor, both built like a release.
-            run: cargo build --workspace --release --locked && cargo test -p layerkey --test app --release --locked -- --ignored --nocapture
+            run: cargo build --workspace --release --locked && for i in 1 2 3; do cargo test -p layerkey --test app --release --locked -- --ignored --nocapture || exit 1; done
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 25

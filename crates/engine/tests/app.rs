@@ -53,13 +53,15 @@ impl Editor {
         pause(1000);
     }
 
-    /// Clicks the switch, which is at the right end of the bar.
-    fn click_switch(&self) {
+    /// Clicks the switch, which is at the right end of the bar. Each `time` is at another place on it:
+    /// the editor's window library ignores a click at exactly the place where the mouse was when it
+    /// left the window. A hand never hits the same place twice.
+    fn click_switch(&self, time: i32) {
         unsafe {
             let scale = GetDpiForWindow(self.0) as f32 / 96.0;
             let mut inside: RECT = zeroed();
             GetClientRect(self.0, &mut inside);
-            let mut at = POINT { x: inside.right - (47.0 * scale) as i32, y: (30.0 * scale) as i32 };
+            let mut at = POINT { x: inside.right - (47.0 * scale) as i32 + 2 * time, y: (30.0 * scale) as i32 };
             ClientToScreen(self.0, &mut at);
             assert_eq!(WindowFromPoint(at), self.0, "another window covers the switch");
             click(at.x, at.y);
@@ -134,8 +136,9 @@ fn the_tray_opens_one_editor_and_its_changes_reach_the_keys() {
     assert_eq!(editors().len(), 1, "a double-click opens one editor");
 
     editor.place();
-    for on in [false, true, false, true, false, true] {
-        editor.click_switch();
+    for time in 0..6 {
+        let on = time % 2 == 1;
+        editor.click_switch(time);
         let clicked = Instant::now();
         wait_for("the switch changes the settings", || rig.settings().on == on);
         println!("the switch reacted in {} ms", clicked.elapsed().as_millis());

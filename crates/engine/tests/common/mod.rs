@@ -280,10 +280,6 @@ pub fn pause(milliseconds: u64) {
 
 /// Clicks with the left mouse button at a place on the screen.
 pub fn click(x: i32, y: i32) {
-    // The mouse arrives from the side. The editor's window library ignores a click at exactly the
-    // place where the mouse was when it left the window, which a hand doesn't do.
-    unsafe { SetCursorPos(x + 9, y) };
-    pause(50);
     unsafe { SetCursorPos(x, y) };
     for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
         pause(50);
