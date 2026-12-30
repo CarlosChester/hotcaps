@@ -15,6 +15,7 @@ use eframe::{egui, egui_wgpu::WgpuSetup};
 use layerkey_core::store::Store;
 use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, label, reload_engine, wide};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -59,6 +60,12 @@ fn run() -> eframe::Result {
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
         // A keyboard picture doesn't need the fast graphics card of a laptop.
         setup.power_preference = wgpu::PowerPreference::LowPower;
+        // By default it reserves memory in blocks that are meant for games.
+        let describe = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..describe(adapter)
+        });
     }
     eframe::run_native(
         EDITOR_TITLE,

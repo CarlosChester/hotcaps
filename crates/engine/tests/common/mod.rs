@@ -165,11 +165,11 @@ impl Rig {
         self.store.settings()
     }
 
-    /// Brings the test window back to the front, so keys go to it again.
+    /// Clicks the test window, so keys go to it again.
     pub fn to_front(&self) {
-        bring_to_front(self.window);
+        click(150, 50);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !self.is_front() {
+        while !self.is_front() || unsafe { GetFocus() } != self.window {
             assert!(Instant::now() < deadline, "the test window did not come to the front");
             handle_messages();
             thread::sleep(Duration::from_millis(10));
@@ -266,6 +266,19 @@ pub fn memory_of(program: HANDLE) -> (usize, usize) {
     let ok = unsafe { K32GetProcessMemoryInfo(program, (&raw mut counters).cast(), counters.cb) };
     assert!(ok != 0, "can't read the program's memory");
     (counters.PrivateUsage, counters.WorkingSetSize)
+}
+
+/// Clicks with the left mouse button at a place on the screen.
+pub fn click(x: i32, y: i32) {
+    unsafe { SetCursorPos(x, y) };
+    for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+        thread::sleep(Duration::from_millis(50));
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..unsafe { zeroed() } } },
+        };
+        unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) };
+    }
 }
 
 /// The one function that sends keys. Everything but the releases in `Drop` goes through

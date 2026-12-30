@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::{Rig, memory_of};
+use common::{Rig, click, memory_of};
 use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, wide};
-use std::mem::{size_of, zeroed};
+use std::mem::zeroed;
 use std::ptr::{null, null_mut};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -15,7 +15,6 @@ use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_I
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// The window of the editor. Dropping it closes the editor, even after a panic.
@@ -60,14 +59,7 @@ impl Editor {
             let mut at = POINT { x: inside.right - (47.0 * scale) as i32, y: (30.0 * scale) as i32 };
             ClientToScreen(self.0, &mut at);
             assert_eq!(WindowFromPoint(at), self.0, "another window covers the switch");
-            SetCursorPos(at.x, at.y);
-            for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
-                sleep(Duration::from_millis(100));
-                let mut input: INPUT = zeroed();
-                input.r#type = INPUT_MOUSE;
-                input.Anonymous.mi.dwFlags = flags;
-                SendInput(1, &input, size_of::<INPUT>() as i32);
-            }
+            click(at.x, at.y);
         }
     }
 }
