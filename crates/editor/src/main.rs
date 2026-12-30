@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod model;
 mod theme;
 
 use eframe::egui;
