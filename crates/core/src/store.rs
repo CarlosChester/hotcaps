@@ -1,4 +1,4 @@
-//! Where profiles live: %APPDATA%\Layerkey. A profile's name is its file name.
+//! Where profiles live: %APPDATA%\HotCaps. A profile's name is its file name.
 
 use crate::profile::Profile;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ pub struct Store {
 impl Store {
     /// Opens the user's folder, and adds a first profile if there is none.
     pub fn open() -> io::Result<Self> {
-        let dir = PathBuf::from(env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?).join("Layerkey");
+        let dir = PathBuf::from(env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?).join("HotCaps");
         Store::at(dir)
     }
 
@@ -180,7 +180,7 @@ mod tests {
     struct TempDir(std::path::PathBuf);
     impl TempDir {
         fn new(tag: &str) -> Self {
-            let dir = env::temp_dir().join(format!("layerkey-{tag}-{}", std::process::id()));
+            let dir = env::temp_dir().join(format!("hotcaps-{tag}-{}", std::process::id()));
             fs::remove_dir_all(&dir).ok();
             fs::create_dir_all(&dir).unwrap();
             TempDir(dir)
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_new_store_has_a_working_profile() {
-        let dir = env::temp_dir().join(format!("layerkey-test-{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("hotcaps-test-{}", std::process::id()));
         let store = Store::at(dir.clone()).unwrap();
         let mut settings = store.settings();
         assert_eq!((settings.profile.as_str(), settings.on), ("My 60%", true));
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn a_free_name_can_always_be_saved() {
-        let dir = std::env::temp_dir().join(format!("layerkey-free-name-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hotcaps-free-name-{}", std::process::id()));
         let store = Store::at(dir.clone()).unwrap();
         for wanted in ["é".repeat(60), format!("{} b", "a".repeat(37)), "...".into()] {
             for _ in 0..12 {

@@ -3,8 +3,8 @@
 use crate::model::{Layer, Model};
 use crate::theme;
 use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
-use layerkey_core::keyboard::{Cap, Keyboard};
-use layerkey_core::keys::{Action, Key, Mods, key};
+use hotcaps_core::keyboard::{Cap, Keyboard};
+use hotcaps_core::keys::{Action, Key, Mods, key};
 use std::sync::Arc;
 
 /// The width of a normal key in pixels, when there is room for it.

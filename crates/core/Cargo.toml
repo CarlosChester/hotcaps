@@ -1,5 +1,5 @@
 [package]
-name = "layerkey-core"
+name = "hotcaps-core"
 version.workspace = true
 edition.workspace = true
 

@@ -1,6 +1,6 @@
 //! Live tests: they press real keys on this computer's keyboard, so they are ignored by
 //! default. Run them with
-//! `cargo test -p layerkey --test live -- --ignored`, and don't type meanwhile.
+//! `cargo test -p hotcaps --test live -- --ignored`, and don't type meanwhile.
 
 mod common;
 #[path = "../src/protect.rs"]
@@ -105,7 +105,7 @@ fn closing_the_engine_lets_go_of_keys() {
 /// The keys the random test presses. No Shift: pressing it five times opens Sticky Keys.
 const RANDOM_KEYS: [&str; 8] = ["CapsLock", "F20", "W", "A", "S", "D", "Q", "E"];
 
-/// A small xorshift, like the one `layerkey_core::Rng` shares with its unit tests (which that
+/// A small xorshift, like the one `hotcaps_core::Rng` shares with its unit tests (which that
 /// crate keeps behind `#[cfg(test)]`). Fixed seed, so a failure can be replayed.
 struct Rng(u64);
 impl Rng {

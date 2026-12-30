@@ -4,9 +4,9 @@
 // would warn as dead code in the others.
 #![allow(dead_code)]
 
-use layerkey_core::keys::{EXTENDED, Key, key};
-use layerkey_core::store::{Settings, Store};
-use layerkey_core::windows::{ENGINE_CLASS, RELOAD, wide};
+use hotcaps_core::keys::{EXTENDED, Key, key};
+use hotcaps_core::store::{Settings, Store};
+use hotcaps_core::windows::{ENGINE_CLASS, RELOAD, wide};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::mem::zeroed;
@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 /// One test at a time: two engines typing at each other's window would be worse than slow.
 static LOCK: Mutex<()> = Mutex::new(());
 
-const TEST_CLASS: &str = "LayerkeyTest";
+const TEST_CLASS: &str = "HotCapsTest";
 
 thread_local! {
     /// What the test window received, in order, as "+Name" and "-Name".
@@ -51,8 +51,8 @@ pub struct Rig {
 }
 
 /// The profile the tests run: a 60% ANSI keyboard plus the part under test.
-fn profile_from_json(json: &str) -> layerkey_core::profile::Profile {
-    layerkey_core::profile::Profile::from_json(&format!(r#"{{"keyboard":{{"size":"60%","shape":"ANSI"}},{json}}}"#))
+fn profile_from_json(json: &str) -> hotcaps_core::profile::Profile {
+    hotcaps_core::profile::Profile::from_json(&format!(r#"{{"keyboard":{{"size":"60%","shape":"ANSI"}},{json}}}"#))
         .expect("the profile in the test is valid")
 }
 
@@ -66,16 +66,16 @@ impl Rig {
         };
         let engine_class = wide(ENGINE_CLASS);
         if !unsafe { FindWindowW(engine_class.as_ptr(), null()) }.is_null() {
-            panic!("A Layerkey engine is already running; the live tests cannot start their own.");
+            panic!("A HotCaps engine is already running; the live tests cannot start their own.");
         }
         let folder = unique_folder();
-        let store = Store::at(folder.join("Layerkey")).expect("the store opens in the temporary folder");
+        let store = Store::at(folder.join("HotCaps")).expect("the store opens in the temporary folder");
         let profile = profile_from_json(json);
         store.save("Test", &profile).expect("the profile saves");
         store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
 
         // The test of the installer runs the installed engine.
-        let program = env::var("LAYERKEY_EXE").unwrap_or(env!("CARGO_BIN_EXE_layerkey").into());
+        let program = env::var("HOTCAPS_EXE").unwrap_or(env!("CARGO_BIN_EXE_hotcaps").into());
         let engine =
             std::process::Command::new(program).env("APPDATA", &folder).spawn().expect("the engine binary starts");
         // From here on, a panic drops the rig, which stops the engine.
@@ -112,7 +112,7 @@ impl Rig {
         all.join(" ")
     }
 
-    /// Turns Layerkey on or off in the saved settings and waits for the engine to use it.
+    /// Turns HotCaps on or off in the saved settings and waits for the engine to use it.
     pub fn set_on(&mut self, on: bool) {
         let mut settings = self.store.settings();
         settings.on = on;
@@ -224,7 +224,7 @@ impl Rig {
         }
         assert!(!matches!(info.id, "LeftWin" | "RightWin"), "Win would open Start; the live tests must not press it");
         if !self.is_front() {
-            panic!("the Layerkey test window is not in front; sending nothing");
+            panic!("the HotCaps test window is not in front; sending nothing");
         }
         inject(k, down);
         PRESSED.with(|pressed| {
@@ -347,7 +347,7 @@ fn filetime_to_nanos(time: FILETIME) -> u64 {
 fn unique_folder() -> std::path::PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let folder = env::temp_dir().join(format!("layerkey-test-{}-{id}", std::process::id()));
+    let folder = env::temp_dir().join(format!("hotcaps-test-{}-{id}", std::process::id()));
     fs::create_dir_all(&folder).expect("the temporary folder is created");
     folder
 }
@@ -362,7 +362,7 @@ fn wait_for_engine() {
         }
         thread::sleep(Duration::from_millis(10));
     }
-    panic!("The Layerkey engine did not show its window within 5 seconds.");
+    panic!("The HotCaps engine did not show its window within 5 seconds.");
 }
 
 /// The visible topmost window the keys go to, brought to the front.

@@ -4,7 +4,7 @@
 //! typed into this window, never for other apps, and it exists only while something is recorded.
 //! It holds the keys back, so recording Alt+F4 doesn't close the window.
 
-use layerkey_core::keys::{Key, Mods};
+use hotcaps_core::keys::{Key, Mods};
 use std::cell::RefCell;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -145,7 +145,7 @@ unsafe extern "system" fn hook(code: i32, vk: WPARAM, about: LPARAM) -> LRESULT 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use layerkey_core::keys::key;
+    use hotcaps_core::keys::key;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::HWND;
@@ -244,7 +244,7 @@ pub mod tests {
     #[test]
     #[ignore = "presses real keys, so it only runs on GitHub"]
     fn real_keys_are_held_back_only_while_recording() {
-        let class = layerkey_core::windows::wide("STATIC");
+        let class = hotcaps_core::windows::wide("STATIC");
         let window = unsafe {
             let (nobody, style) = (null_mut(), WS_POPUP | WS_VISIBLE);
             CreateWindowExW(

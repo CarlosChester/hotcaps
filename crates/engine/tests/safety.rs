@@ -4,9 +4,9 @@ use std::process::Command;
 
 /// Everything the engine is built from. Adding a name here is a security decision.
 const APPROVED: [&str; 15] = [
+    "hotcaps",
+    "hotcaps-core",
     "itoa",
-    "layerkey",
-    "layerkey-core",
     "memchr",
     "proc-macro2",
     "quote",
@@ -24,18 +24,7 @@ const APPROVED: [&str; 15] = [
 #[test]
 fn only_approved_dependencies() {
     let tree = Command::new(env!("CARGO"))
-        .args([
-            "tree",
-            "-p",
-            "layerkey",
-            "-e",
-            "normal,build",
-            "--prefix",
-            "none",
-            "--format",
-            "{lib}|{p}",
-            "--offline",
-        ])
+        .args(["tree", "-p", "hotcaps", "-e", "normal,build", "--prefix", "none", "--format", "{lib}|{p}", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -49,7 +38,7 @@ fn only_approved_dependencies() {
 
 #[test]
 fn no_networking_libraries() {
-    let program = std::fs::read(env!("CARGO_BIN_EXE_layerkey")).unwrap().to_ascii_lowercase();
+    let program = std::fs::read(env!("CARGO_BIN_EXE_hotcaps")).unwrap().to_ascii_lowercase();
     let has = |name: &str| program.windows(name.len()).any(|w| w == name.as_bytes());
     assert!(has("user32.dll"), "the check can't read library names any more");
     for name in ["ws2_32", "wsock32", "mswsock", "winhttp", "wininet", "urlmon", "dnsapi", "iphlpapi", "webio"] {

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Rig, click, memory_of, pause};
-use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, wide};
+use hotcaps_core::windows::{EDITOR_CLASS, EDITOR_TITLE, wide};
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};

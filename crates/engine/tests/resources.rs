@@ -1,10 +1,10 @@
 //! Resource tests: the engine's memory, idle CPU, and the delay it adds to a key. They type on
 //! this computer's keyboard, so they are ignored by default. Run them with
-//! `cargo test -p layerkey --test resources -- --ignored`, and don't type meanwhile.
+//! `cargo test -p hotcaps --test resources -- --ignored`, and don't type meanwhile.
 
 mod common;
 use common::Rig;
-use layerkey_core::keys::key;
+use hotcaps_core::keys::key;
 use std::time::Duration;
 
 const CAPS_W: &str = r#""function_keys":[{"hold":"CapsLock","keys":{"W":"Up"}}]"#;

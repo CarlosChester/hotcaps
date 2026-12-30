@@ -1,10 +1,10 @@
 [package]
-name = "layerkey-editor"
+name = "hotcaps-editor"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-layerkey-core.workspace = true
+hotcaps-core.workspace = true
 windows-sys.workspace = true
 # accesskit makes the editor work with screen readers. The tests also use it to find buttons.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "wgpu_no_default_features"] }

@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=target/release/licenses.txt
-echo "Layerkey is made with these libraries." > "$out"
-cargo tree -p layerkey -p layerkey-editor -e normal --prefix none --locked --format '{p}|{l}|{r}' |
-  tr -d '\r' | sed 's/ (\*)$//' | grep -v '^layerkey' | grep '|' | sort -u |
+echo "HotCaps is made with these libraries." > "$out"
+cargo tree -p hotcaps -p hotcaps-editor -e normal --prefix none --locked --format '{p}|{l}|{r}' |
+  tr -d '\r' | sed 's/ (\*)$//' | grep -v '^hotcaps' | grep '|' | sort -u |
   while IFS='|' read -r package license home; do
     read -r name version _ <<< "$package"
     folder=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}" | head -1)

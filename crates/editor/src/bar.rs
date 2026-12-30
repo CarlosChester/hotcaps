@@ -6,8 +6,8 @@ use eframe::egui::{
     self, Align, Button, Color32, Frame, Layout, Margin, Modifiers, Rect, Response, RichText, Role, Sense, Stroke,
     StrokeKind, TextStyle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use layerkey_core::keyboard::{Keyboard, Shape, Size};
-use layerkey_core::keys::Key;
+use hotcaps_core::keyboard::{Keyboard, Shape, Size};
+use hotcaps_core::keys::Key;
 
 /// The room that undo, redo and the switch need at the right end of the bar.
 const RIGHT: f32 = 250.0;
@@ -21,7 +21,7 @@ pub fn top(ui: &mut Ui, model: &mut Model, in_dialog: bool) -> Option<profiles::
 
     let mut command = None;
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        ui.label(RichText::new("Layerkey").font(theme::semibold(16.0)));
+        ui.label(RichText::new("HotCaps").font(theme::semibold(16.0)));
         ui.add_space(20.0);
         let mut keyboard = model.profile().keyboard;
         let text = format!("Keyboard: {}, {}", keyboard.size.label(), keyboard.shape.label());
@@ -78,7 +78,7 @@ fn switch(ui: &mut Ui, on: bool) -> bool {
     let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(14.0), label_color);
     // The text and the 36 by 20 shape are one rectangle, 34 high, with 9 between them.
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 9.0 + 36.0, 34.0), Sense::click());
-    let label_text = if on { "Layerkey is on" } else { "Layerkey is off" };
+    let label_text = if on { "HotCaps is on" } else { "HotCaps is off" };
     response.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, label_text));
     ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, label_color);
     if response.has_focus() {

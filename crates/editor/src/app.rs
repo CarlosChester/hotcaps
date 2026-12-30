@@ -2,7 +2,7 @@
 
 use crate::{bar, files::Files, keyboard, model::Model, panel, profiles, theme};
 use eframe::egui::{CentralPanel, Context, Event, Frame, Margin, Panel, ScrollArea, Stroke, Ui};
-use layerkey_core::keys::Key;
+use hotcaps_core::keys::Key;
 
 pub struct App {
     model: Model,
@@ -77,10 +77,10 @@ mod tests {
     use crate::record;
     use eframe::egui::{self, Modifiers, accesskit::Toggled};
     use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
-    use layerkey_core::keyboard::{Keyboard, Shape, Size};
-    use layerkey_core::keys::{Action, key};
-    use layerkey_core::profile::{FunctionKey, Profile};
-    use layerkey_core::store::Settings;
+    use hotcaps_core::keyboard::{Keyboard, Shape, Size};
+    use hotcaps_core::keys::{Action, key};
+    use hotcaps_core::profile::{FunctionKey, Profile};
+    use hotcaps_core::store::Settings;
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -129,7 +129,7 @@ mod tests {
     fn the_window_opens() {
         let (_kept, mut editor) = editor();
         editor.run();
-        editor.get_by_label("Layerkey");
+        editor.get_by_label("HotCaps");
         editor.snapshot("window");
     }
 
@@ -194,13 +194,13 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_turns_layerkey_off_and_on() {
+    fn the_switch_turns_hotcaps_off_and_on() {
         let (_kept, mut editor) = editor();
-        editor.get_by_label("Layerkey is on").click();
+        editor.get_by_label("HotCaps is on").click();
         editor.run();
         assert!(!editor.state().model.settings().on);
         editor.snapshot("switched-off");
-        editor.get_by_label("Layerkey is off").click();
+        editor.get_by_label("HotCaps is off").click();
         editor.run();
         assert!(editor.state().model.settings().on);
     }
@@ -253,7 +253,7 @@ mod tests {
         }
         editor.set_size(egui::vec2(900.0, 620.0));
         editor.run();
-        for name in ["Hold Caps Lock", "Hold Right Shift", "+ Add function key", "Undo", "Layerkey is on"] {
+        for name in ["Hold Caps Lock", "Hold Right Shift", "+ Add function key", "Undo", "HotCaps is on"] {
             // The panel's title can say the same as a tab, so all with the name are checked.
             for found in editor.get_all_by_label(name) {
                 let rect = found.rect();
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(editor.state().model.profile(), &shared());
         assert_eq!(notices(), 0, "the engine knows already");
 
-        // The next change goes to the right profile, and doesn't turn Layerkey back on.
+        // The next change goes to the right profile, and doesn't turn HotCaps back on.
         editor.state_mut().model.set(key("T"), Some(Action::Off));
         assert_eq!(store.load("My 60%"), Ok(Profile::starter()));
         assert_ne!(store.load("Games"), Ok(shared()));
@@ -950,7 +950,7 @@ mod tests {
         SAVE.set(Some(path.clone()));
         choose(&mut editor, "Export…");
         assert_eq!(SUGGESTED.with_borrow(Clone::clone), "My 60%");
-        assert_eq!(layerkey_core::store::read_profile(&path), Ok(Profile::starter()));
+        assert_eq!(hotcaps_core::store::read_profile(&path), Ok(Profile::starter()));
         assert_eq!(editor.state().model.error(), None);
 
         OPEN.set(Some(path));
@@ -1075,7 +1075,7 @@ mod tests {
                 let keyboard = format!("Keyboard: {}, {}", size.label(), shape.label());
                 let labels = [format!("Profile: {name}"), keyboard, "Undo".into(), "Redo".into()];
                 let mut left = 0.0;
-                for label in labels.iter().map(String::as_str).chain(["Layerkey is on"]) {
+                for label in labels.iter().map(String::as_str).chain(["HotCaps is on"]) {
                     let rect = editor.get_by_label(label).rect();
                     assert!(rect.left() >= left && rect.right() <= 900.0, "{label}: {rect:?}, {size:?} {shape:?}");
                     left = rect.right();

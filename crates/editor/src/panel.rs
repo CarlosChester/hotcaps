@@ -8,7 +8,7 @@ use eframe::egui::{
     Align, Color32, Frame, Layout, Margin, Popup, PopupCloseBehavior, Response, RichText, Role, ScrollArea, Sense,
     Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
-use layerkey_core::keys::{Action, Group, Key, Mods};
+use hotcaps_core::keys::{Action, Group, Key, Mods};
 
 /// The room for the name of the key and what it does.
 const LEFT: f32 = 270.0;

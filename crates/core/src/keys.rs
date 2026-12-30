@@ -1,4 +1,4 @@
-//! The table of keys Layerkey knows.
+//! The table of keys HotCaps knows.
 //!
 //! A key that is *pressed* is recognised by its position (scan code), so a profile works the same
 //! on every keyboard language. A key that is *sent* uses its virtual-key code, so "Ctrl+C" means
