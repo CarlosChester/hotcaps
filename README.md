@@ -20,7 +20,8 @@ administrator.
 ## Your keys stay private
 
 A remapper sees every key you press. The part that does this never uses the network, keeps no record of
-what you type, and blocks most ways for other programs to load code into it. Tests check this for every change.
+what you type, and blocks most ways for other programs to load code into it. Tests check for networking
+libraries and for the blocks with every change.
 
 ## Build it
 
