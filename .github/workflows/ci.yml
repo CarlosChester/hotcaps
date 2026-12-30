@@ -17,16 +17,37 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Two jobs at the same time, each with its own cache, so results come back sooner.
   checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint
+            run: cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings
+          - name: test
+            run: cargo test --workspace --locked
+    name: ${{ matrix.name }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt && rustup default 1.101.0
         shell: bash
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+      - run: ${{ matrix.run }}
+        shell: bash
+      # The pictures show what changed when a screenshot test fails.
+      - uses: actions/upload-artifact@v4
+        if: failure() && matrix.name == 'test'
+        with:
+          name: screenshots
+          path: crates/editor/tests/snapshots
 
   # Starts the real engine and presses real keys, so it never runs on a developer's PC by accident.
   live:

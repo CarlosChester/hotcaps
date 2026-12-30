@@ -6,5 +6,8 @@ edition.workspace = true
 [dependencies]
 layerkey-core.workspace = true
 windows-sys.workspace = true
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
-rfd = { version = "0.18", default-features = false }
+# accesskit makes the editor work with screen readers. The tests also use it to find buttons.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }

@@ -27,6 +27,13 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
+# Less debug data makes builds much faster. Crash reports still show line numbers of our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = "s"
 lto = true

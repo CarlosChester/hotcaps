@@ -1,1 +1,15 @@
-fn main() {}
+//! The window where people change what their keys do. It runs only while it is open.
+#![windows_subsystem = "windows"]
+
+mod app;
+mod theme;
+
+use eframe::egui;
+use layerkey_core::windows::EDITOR_TITLE;
+
+fn main() -> eframe::Result {
+    let viewport =
+        egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 620.0]);
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    eframe::run_native(EDITOR_TITLE, options, Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx)))))
+}
