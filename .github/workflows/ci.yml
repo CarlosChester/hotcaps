@@ -61,3 +61,5 @@ jobs:
       - run: for i in 1 2 3 4 5; do cargo test -p layerkey --test live --release --locked -- --ignored --test-threads=1 || exit 1; done
         shell: bash
       - run: cargo test -p layerkey --test resources --release --locked -- --ignored --test-threads=1 --nocapture
+      - run: cargo test -p layerkey-editor --release --locked -- --ignored --test-threads=1
+        shell: bash

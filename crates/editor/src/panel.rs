@@ -2,6 +2,7 @@
 //! what the function key does when it is pressed on its own.
 
 use crate::model::{Layer, Model};
+use crate::record::{Recorded, Recorder};
 use crate::{bar, keyboard, theme};
 use eframe::egui::{
     Align, Color32, Frame, Layout, Margin, Popup, PopupCloseBehavior, Response, RichText, Role, ScrollArea, Sense,
@@ -25,6 +26,8 @@ pub struct State {
     tab: Tab,
     /// The modifiers that are on while no key is chosen yet. Once one is, they are saved with it.
     mods: Mods,
+    /// Exists while a shortcut is recorded, and until its last key is let go.
+    recorder: Option<Recorder>,
 }
 
 /// A change to `action` that the panel didn't make is undo or redo.
@@ -57,6 +60,10 @@ fn fitting(action: Option<Action>) -> Tab {
 
 /// Draws the panel. While a function key is being added there is none.
 pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, adding: bool, state: &mut State) {
+    // Keys that are typed somewhere else are none of our business.
+    if adding || !ui.input(|input| input.focused) {
+        state.recorder = None;
+    }
     if adding {
         return;
     }
@@ -69,7 +76,7 @@ pub fn show(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, adding: bo
     let action = key.and_then(|key| model.action(key));
     let seen = Seen { profile: model.settings().profile.clone(), layer, held, key, action };
     if state.seen.as_ref() != Some(&seen) {
-        *state = State { seen: Some(seen), tab: fitting(action), mods: Mods::NONE };
+        *state = State { seen: Some(seen), tab: fitting(action), mods: Mods::NONE, recorder: None };
         // A popup with keys belongs to what was shown before.
         Popup::close_all(ui.ctx());
     }
@@ -140,6 +147,7 @@ fn tabs(ui: &mut Ui, model: &mut Model, state: &mut State, key: Key) {
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, text));
             if response.clicked() {
                 state.tab = tab;
+                state.recorder = None;
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -147,6 +155,7 @@ fn tabs(ui: &mut Ui, model: &mut Model, state: &mut State, key: Key) {
             let response = button(ui, "Clear", if changed { Look::Plain } else { Look::Disabled }, NORMAL);
             response.widget_info(|| WidgetInfo::labeled(Role::Button, changed, "Clear"));
             if response.on_hover_text("Give this key its normal job back").clicked() {
+                state.recorder = None;
                 model.set(key, None);
             }
         });
@@ -155,6 +164,16 @@ fn tabs(ui: &mut Ui, model: &mut Model, state: &mut State, key: Key) {
 
 /// The modifiers and the key that is sent with them.
 fn shortcut(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, state: &mut State, key: Key) {
+    if let Some(recorder) = &state.recorder {
+        if let Some(Recorded::Keys(mods, sent)) = recorder.take() {
+            model.set(key, Some(Action::Send(mods, sent)));
+        }
+        if recorder.released() {
+            state.recorder = None;
+        }
+    }
+    let recording = state.recorder.as_ref().is_some_and(Recorder::listening);
+
     let (mods, chosen) = match model.action(key) {
         Some(Action::Send(mods, chosen)) => (mods, Some(chosen)),
         _ => (state.mods, None),
@@ -181,7 +200,20 @@ fn shortcut(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, state: &mu
         if let Some(Some(picked)) = key_popup(&response, label, chosen, false) {
             model.set(key, Some(Action::Send(mods, picked)));
         }
+
+        ui.add_space(8.0);
+        let text = if recording { "Press the keys now" } else { "Record keys" };
+        let response = button(ui, text, Look::chosen(recording), TALL);
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, recording, text));
+        if response.clicked() {
+            let ctx = ui.ctx().clone();
+            state.recorder = if recording { None } else { Recorder::start(move || ctx.request_repaint()) };
+        }
     });
+    if recording {
+        ui.add_space(8.0);
+        quiet(ui, "Press a key or a shortcut, or Esc to cancel. For a shortcut with Win, use the Win button instead.");
+    }
 }
 
 /// A button for every media key.

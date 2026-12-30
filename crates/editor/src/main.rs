@@ -6,6 +6,7 @@ mod bar;
 mod keyboard;
 mod model;
 mod panel;
+mod record;
 mod theme;
 
 use eframe::egui;

@@ -50,6 +50,7 @@ mod tests {
     use super::*;
     use crate::model::Layer;
     use crate::model::tests::{TempDir, store, temp};
+    use crate::record;
     use eframe::egui::{self, Modifiers, accesskit::Toggled};
     use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
     use layerkey_core::keyboard::{Keyboard, Shape, Size};
@@ -250,6 +251,58 @@ mod tests {
         assert_eq!(editor.state().model.profile(), &before);
         assert!(!editor.state().model.can_undo(), "it was one step");
         assert!(!is_on(&editor, "Ctrl"));
+    }
+
+    #[test]
+    fn a_shortcut_can_be_recorded() {
+        let (_kept, mut editor) = editor();
+        let before = editor.state().model.profile().clone();
+        let press = |editor: &mut Harness<'static, App>, id: &str, down: bool| {
+            record::tests::press(id, down);
+            editor.run();
+        };
+        click(&mut editor, "T");
+        click(&mut editor, "Record keys");
+        editor.snapshot("panel-record");
+        press(&mut editor, "LeftCtrl", true);
+        assert_eq!(editor.state().model.profile(), &before, "more keys can follow");
+        press(&mut editor, "F5", true);
+        assert_eq!(does(&editor, "T"), action("Ctrl+F5"));
+        press(&mut editor, "F5", false);
+        press(&mut editor, "F6", true);
+        assert_eq!(does(&editor, "T"), action("Ctrl+F5"), "it stopped listening");
+        click(&mut editor, "Undo");
+        assert_eq!(editor.state().model.profile(), &before, "it was one step");
+    }
+
+    #[test]
+    fn recording_can_be_cancelled() {
+        let (_kept, mut editor) = editor();
+        let before = editor.state().model.profile().clone();
+        for stop in ["Press the keys now", "Media", "Y", "+ Add function key", "Esc key", "another window"] {
+            editor.state_mut().model.select(Some(key("T")));
+            editor.run();
+            click(&mut editor, "Record keys");
+            match stop {
+                "Esc key" => record::tests::press("Esc", true),
+                "another window" => editor.input_mut().focused = false,
+                name => editor.get_by_label(name).click(),
+            }
+            editor.run();
+            // Still held back until Esc is let go.
+            record::tests::press("Esc", false);
+            editor.input_mut().focused = true;
+            editor.run();
+            record::tests::press("A", true);
+            editor.run();
+            assert_eq!(editor.state().model.profile(), &before, "{stop}");
+            assert!(editor.query_by_label("Press the keys now").is_none(), "{stop}");
+            if stop == "+ Add function key" {
+                click(&mut editor, stop);
+            }
+            editor.state_mut().model.select(None);
+            editor.run();
+        }
     }
 
     #[test]
