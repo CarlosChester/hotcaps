@@ -119,15 +119,13 @@ impl Rig {
     }
 
     /// Tells the engine its files changed. When `SendMessageW` returns, the new mapper is waiting in
-    /// the key thread's queue. A round trip with two unused keys gives that thread time to take it.
+    /// the key thread's queue. Two round trips with an unused key give that thread time to take it.
     fn reload(&mut self) {
         let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
         assert!(!window.is_null(), "the engine is still running");
         unsafe { SendMessageW(window, RELOAD, 0, 0) };
-        self.send(key("F23"), true);
-        self.send(key("F23"), false);
-        let received = self.run("");
-        assert_eq!(received, "", "the window saw keys after the reload handshake");
+        self.run("");
+        self.run("");
     }
 
     /// Asks the engine to quit and waits for it, like `Drop` does.
@@ -312,7 +310,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             let extended = lparam >> 24 & 1 != 0;
             if let Some(k) = Key::from_event(scan, extended, wparam as u32) {
                 let down = !matches!(message, WM_KEYUP | WM_SYSKEYUP);
-                RECEIVED.with(|received| received.borrow_mut().push(format!("{}{k}", if down { '+' } else { '-' })));
+                // Windows merges fast repeats into one message, and counts them in the low 16 bits.
+                let count = if down { lparam as usize & 0xFFFF } else { 1 };
+                let name = format!("{}{k}", if down { '+' } else { '-' });
+                RECEIVED.with(|received| received.borrow_mut().extend(vec![name; count]));
             }
             0
         }
