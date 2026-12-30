@@ -1,1 +1,5 @@
 /target
+# Screenshot tests leave these next to the approved picture
+*.diff.png
+*.new.png
+*.old.png
