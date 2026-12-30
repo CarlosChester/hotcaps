@@ -231,8 +231,9 @@ pub mod tests {
         while start.elapsed() < Duration::from_millis(500) {
             unsafe {
                 let mut message = std::mem::zeroed();
-                while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    got += (WM_KEYFIRST..=WM_KEYLAST).contains(&message.message) as usize;
+                // Only keys: the window asks to be painted forever, because nobody paints it.
+                while PeekMessageW(&mut message, null_mut(), WM_KEYFIRST, WM_KEYLAST, PM_REMOVE) != 0 {
+                    got += 1;
                 }
             }
             sleep(Duration::from_millis(5));
