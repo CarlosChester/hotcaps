@@ -56,7 +56,7 @@ pub struct Mapper {
 }
 
 impl Mapper {
-    /// Changes nothing. Used while Layerkey is off.
+    /// Changes nothing. Used while HotCaps is off.
     pub fn off() -> Self {
         Mapper { base: [None; COUNT], functions: Vec::new(), held: [Held::No; COUNT], active: Vec::new() }
     }

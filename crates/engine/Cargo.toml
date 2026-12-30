@@ -1,8 +1,8 @@
 [package]
-name = "layerkey"
+name = "hotcaps"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-layerkey-core.workspace = true
+hotcaps-core.workspace = true
 windows-sys.workspace = true

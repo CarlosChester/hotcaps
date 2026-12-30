@@ -1,6 +1,6 @@
 //! Windows' own dialogs to open and save a profile file.
 
-use layerkey_core::windows::wide;
+use hotcaps_core::windows::wide;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ fn save(name: &str) -> Option<PathBuf> {
 
 /// Fills in what both dialogs share. Returns `None` if the user cancels.
 fn ask(title: &str, name: &str, flags: u32, show: fn(*mut OPENFILENAMEW) -> i32) -> Option<PathBuf> {
-    let (title, filter, ending) = (wide(title), wide("Layerkey profile (*.json)\0*.json\0"), wide("json"));
+    let (title, filter, ending) = (wide(title), wide("HotCaps profile (*.json)\0*.json\0"), wide("json"));
     // Windows writes the chosen path over the suggested name.
     let mut path = wide(name);
     path.resize(32_768, 0);

@@ -11,9 +11,9 @@ use eframe::egui::{
     self, Button, Context, Frame, Id, Margin, Modal, Modifiers, Popup, Response, RichText, Role, ScrollArea, Stroke,
     StrokeKind, TextEdit, TextStyle, TextWrapMode, Ui, WidgetInfo, vec2,
 };
-use layerkey_core::keys::{Action, Key};
-use layerkey_core::profile::{Bindings, Profile};
-use layerkey_core::store::{clean_name, read_profile};
+use hotcaps_core::keys::{Action, Key};
+use hotcaps_core::profile::{Bindings, Profile};
+use hotcaps_core::store::{clean_name, read_profile};
 use std::mem::discriminant;
 
 /// The widths of the dialogs, and the room between their edge and what is in them.
@@ -282,7 +282,7 @@ fn import(
 
 fn refused(ui: &mut Ui, fresh: &mut bool) -> bool {
     panel::title(ui, "This file can't be imported");
-    ui.label("It isn't a Layerkey profile, it is damaged, or it was made by a newer version of Layerkey.");
+    ui.label("It isn't a HotCaps profile, it is damaged, or it was made by a newer version of HotCaps.");
     ui.add_space(8.0);
     let close = ui
         .horizontal(|ui| {

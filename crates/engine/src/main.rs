@@ -1,4 +1,4 @@
-//! The part of Layerkey that is always running: the hidden window, the tray, the files, and the
+//! The part of HotCaps that is always running: the hidden window, the tray, the files, and the
 //! key thread's start-up and quit. The hook and the mapper live on the key thread in `keys`;
 //! this thread reads files, builds mappers and hands them over as boxed values through messages.
 //! It has no timers. Windows wakes it for tray clicks, wake events and its own messages.
@@ -10,10 +10,10 @@ mod protect;
 mod tray;
 
 use crate::keys::should_reset;
-use layerkey_core::mapper::Mapper;
-use layerkey_core::profile::Profile;
-use layerkey_core::store::{Settings, Store};
-use layerkey_core::windows::{ENGINE_CLASS, RELOAD, set_starts_with_windows, start_sibling, wide};
+use hotcaps_core::mapper::Mapper;
+use hotcaps_core::profile::Profile;
+use hotcaps_core::store::{Settings, Store};
+use hotcaps_core::windows::{ENGINE_CLASS, RELOAD, set_starts_with_windows, start_sibling, wide};
 use std::cell::RefCell;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
@@ -46,7 +46,7 @@ fn main() {
     let instance = unsafe {
         let class_name = wide(ENGINE_CLASS);
         if !FindWindowW(class_name.as_ptr(), null()).is_null() {
-            let _ = start_sibling("layerkey-editor.exe");
+            let _ = start_sibling("hotcaps-editor.exe");
             return;
         }
         GetModuleHandleW(null())
@@ -58,8 +58,8 @@ fn main() {
         unsafe {
             MessageBoxW(
                 null_mut(),
-                wide("Layerkey can't open its folder in %APPDATA%").as_ptr(),
-                wide("Layerkey").as_ptr(),
+                wide("HotCaps can't open its folder in %APPDATA%").as_ptr(),
+                wide("HotCaps").as_ptr(),
                 MB_ICONERROR,
             );
         }
@@ -74,8 +74,8 @@ fn main() {
         unsafe {
             MessageBoxW(
                 null_mut(),
-                wide("Layerkey can't listen to the keyboard.").as_ptr(),
-                wide("Layerkey").as_ptr(),
+                wide("HotCaps can't listen to the keyboard.").as_ptr(),
+                wide("HotCaps").as_ptr(),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -195,7 +195,7 @@ fn tray_click(window: HWND, event: u32) {
 }
 
 fn open_editor() {
-    let _ = start_sibling("layerkey-editor.exe");
+    let _ = start_sibling("hotcaps-editor.exe");
 }
 
 #[cfg(test)]
@@ -210,19 +210,19 @@ mod tests {
     fn on_and_readable_uses_the_profile() {
         let profile = Profile::from_json(r#"{"keyboard":{"size":"60%","shape":"ANSI"},"keys":{"A":"B"}}"#).unwrap();
         let mapper = mapper_for(&settings(true), &Ok(profile));
-        assert!(mapper.captures(layerkey_core::keys::key("A")));
+        assert!(mapper.captures(hotcaps_core::keys::key("A")));
     }
 
     #[test]
     fn off_changes_nothing() {
         let profile = Profile::from_json(r#"{"keyboard":{"size":"60%","shape":"ANSI"},"keys":{"A":"B"}}"#).unwrap();
         let mapper = mapper_for(&settings(false), &Ok(profile));
-        assert!(!mapper.captures(layerkey_core::keys::key("A")));
+        assert!(!mapper.captures(hotcaps_core::keys::key("A")));
     }
 
     #[test]
     fn unreadable_changes_nothing() {
         let mapper = mapper_for(&settings(true), &Err("broken".to_string()));
-        assert!(!mapper.captures(layerkey_core::keys::key("A")));
+        assert!(!mapper.captures(hotcaps_core::keys::key("A")));
     }
 }

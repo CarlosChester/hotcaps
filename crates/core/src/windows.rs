@@ -8,8 +8,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
 
-pub const ENGINE_CLASS: &str = "LayerkeyEngine";
-pub const EDITOR_TITLE: &str = "Layerkey";
+pub const ENGINE_CLASS: &str = "HotCapsEngine";
+pub const EDITOR_TITLE: &str = "HotCaps";
 /// The name that the window library gives its windows.
 pub const EDITOR_CLASS: &str = "Window Class";
 /// Tells the engine that a file changed.
@@ -36,7 +36,7 @@ fn sibling(name: &str) -> io::Result<PathBuf> {
 }
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE: &str = "Layerkey";
+const VALUE: &str = "HotCaps";
 
 pub fn starts_with_windows() -> bool {
     let (path, value) = (wide(RUN), wide(VALUE));
@@ -58,7 +58,7 @@ pub fn set_starts_with_windows(on: bool) -> io::Result<()> {
     let (path, value) = (wide(RUN), wide(VALUE));
     let error = unsafe {
         if on {
-            let command = wide(&format!("\"{}\"", sibling("layerkey.exe")?.display()));
+            let command = wide(&format!("\"{}\"", sibling("hotcaps.exe")?.display()));
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 path.as_ptr(),

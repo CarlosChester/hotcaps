@@ -21,10 +21,10 @@ pub const QUIET: Color32 = rgb(0x4A525B);
 pub const ACCENT: Color32 = rgb(0xD9501E);
 /// Behind a button of the panel that is on or chosen.
 pub const CHOSEN: Color32 = rgb(0xFFF4EF);
-/// The switch and its text while Layerkey is on.
+/// The switch and its text while HotCaps is on.
 pub const ON: Color32 = rgb(0x2F8A50);
 pub const ON_TEXT: Color32 = rgb(0x23703F);
-/// The switch while Layerkey is off.
+/// The switch while HotCaps is off.
 pub const OFF: Color32 = rgb(0x8A929B);
 pub const ERROR: Color32 = rgb(0xA3260F);
 pub const ERROR_SURFACE: Color32 = rgb(0xFDEBE7);

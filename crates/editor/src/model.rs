@@ -3,10 +3,10 @@
 //! Nothing here draws. The window asks the model what is shown and asks it to change things, and
 //! the model keeps the profile file on disk in step, then tells the engine to reload.
 
-use layerkey_core::keyboard::{Keyboard, Shape, Size};
-use layerkey_core::keys::{Action, Key};
-use layerkey_core::profile::{FunctionKey, Profile};
-use layerkey_core::store::{Settings, Store, clean_name};
+use hotcaps_core::keyboard::{Keyboard, Shape, Size};
+use hotcaps_core::keys::{Action, Key};
+use hotcaps_core::profile::{FunctionKey, Profile};
+use hotcaps_core::store::{Settings, Store, clean_name};
 use std::io::ErrorKind;
 
 /// How many changes undo can walk back over.
@@ -369,7 +369,7 @@ impl Model {
         self.settings.profile = name;
         self.broken = why.is_some();
         self.error = why.map(|_| {
-            "This profile can't be read. Its file is damaged, or it was made by a newer version of Layerkey.".to_owned()
+            "This profile can't be read. Its file is damaged, or it was made by a newer version of HotCaps.".to_owned()
         });
         // The starter profile holds function keys, so its first one's layer is shown.
         self.layer = match self.profile.function_keys.is_empty() {
@@ -440,7 +440,7 @@ impl Model {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use layerkey_core::keys::{Mods, key};
+    use hotcaps_core::keys::{Mods, key};
     use std::{cell::Cell, fs};
 
     // How many times a model was told to reload.
@@ -470,7 +470,7 @@ pub mod tests {
     pub fn temp() -> TempDir {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("layerkey-model-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hotcaps-model-{}-{n}", std::process::id()));
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
@@ -820,7 +820,7 @@ pub mod tests {
         let bytes = b"not a profile";
         fs::write(profiles.join("Test.json"), bytes).unwrap();
         let mut model = open(&temp);
-        let message = "This profile can't be read. Its file is damaged, or it was made by a newer version of Layerkey.";
+        let message = "This profile can't be read. Its file is damaged, or it was made by a newer version of HotCaps.";
         assert!(model.broken());
         assert_eq!(model.error(), Some(message));
         assert_eq!(model.profile(), &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi }));
@@ -849,7 +849,7 @@ pub mod tests {
         model.set(key("A"), Some(send("B")));
         let path = temp.path().join("shared.json");
         model.export(&path).unwrap();
-        let imported = layerkey_core::store::read_profile(&path).unwrap();
+        let imported = hotcaps_core::store::read_profile(&path).unwrap();
         assert_eq!(imported, *model.profile());
     }
 

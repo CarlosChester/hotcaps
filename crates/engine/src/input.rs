@@ -2,8 +2,8 @@
 //! thread's hook path and its command path, and by nothing else: only the key thread sends
 //! keys, so only it needs this.
 
-use layerkey_core::keys::EXTENDED;
-use layerkey_core::mapper::{Mapper, Output};
+use hotcaps_core::keys::EXTENDED;
+use hotcaps_core::mapper::{Mapper, Output};
 use std::mem::size_of;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::LPARAM;
@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 /// Marks the keys we send, so the hook lets them through.
-pub const OURS: usize = 0x4C4B_4559;
+pub const OURS: usize = 0x4843_4150;
 
 /// Builds one `INPUT` from an `Output`, following the keyboard language of the app in front.
 fn input(output: &Output, layout: HKL) -> INPUT {

@@ -1253,6 +1253,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hotcaps"
+version = "0.1.0"
+dependencies = [
+ "hotcaps-core",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "hotcaps-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "hotcaps-editor"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui_kittest",
+ "hotcaps-core",
+ "wgpu",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1425,34 +1453,6 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
-]
-
-[[package]]
-name = "layerkey"
-version = "0.1.0"
-dependencies = [
- "layerkey-core",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "layerkey-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "layerkey-editor"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui_kittest",
- "layerkey-core",
- "wgpu",
- "windows-sys 0.101.0",
 ]
 
 [[package]]

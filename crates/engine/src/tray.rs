@@ -1,10 +1,11 @@
 //! The icon next to the clock, and its menu.
 
-use layerkey_core::store::Settings;
-use layerkey_core::windows::{set_starts_with_windows, starts_with_windows, wide};
+use hotcaps_core::store::Settings;
+use hotcaps_core::windows::{set_starts_with_windows, starts_with_windows, wide};
 use std::mem::{size_of, zeroed};
 use std::ptr::null;
 use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -29,8 +30,8 @@ impl Tray {
         };
         Tray {
             data,
-            on: icon([0xD9, 0x50, 0x1E]),
-            off: icon([0x7A, 0x82, 0x8B]),
+            on: icon(1),
+            off: icon(2),
             explorer_restarted: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
         }
     }
@@ -44,7 +45,7 @@ impl Tray {
         };
         self.data.hIcon = if active { self.on } else { self.off };
         self.data.szTip = [0; 128];
-        let tip = format!("Layerkey: {} ({state})", settings.profile);
+        let tip = format!("HotCaps: {} ({state})", settings.profile);
         for (to, from) in self.data.szTip[..127].iter_mut().zip(tip.encode_utf16()) {
             *to = from;
         }
@@ -60,22 +61,10 @@ impl Tray {
     }
 }
 
-/// Draws a keycap with an up arrow.
-fn icon(color: [u8; 3]) -> HICON {
-    const N: i32 = 32;
-    let mut pixels = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            // Distance into the rounded corner, if any.
-            let (dx, dy) = ((8 - x).max(x - 23).max(0), (8 - y).max(y - 23).max(0));
-            let inside = dx * dx + dy * dy <= 56;
-            let arrow = (8..17).contains(&y) && (x - 16).abs() <= y - 8 || (17..25).contains(&y) && (x - 16).abs() <= 2;
-            let [r, g, b] = if arrow { [255; 3] } else { color };
-            pixels.extend(if inside { [b, g, r, 255] } else { [0; 4] });
-        }
-    }
-    let mask = [0u8; (N * N / 8) as usize];
-    unsafe { CreateIcon(std::ptr::null_mut(), N, N, 1, 32, mask.as_ptr(), pixels.as_ptr()) }
+/// An icon that the build script put into the program.
+fn icon(id: usize) -> HICON {
+    // Windows makes it smaller where needed.
+    unsafe { LoadImageW(GetModuleHandleW(null()), id as *const u16, IMAGE_ICON, 32, 32, 0) }
 }
 
 pub enum Choice {
@@ -101,7 +90,7 @@ pub fn menu(window: HWND, names: &[String], settings: &Settings) -> Option<Choic
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let startup = starts_with_windows();
         add(EDIT, "Edit keys…", false);
-        add(TOGGLE, "Layerkey is on", settings.on);
+        add(TOGGLE, "HotCaps is on", settings.on);
         line();
         for (i, name) in names.iter().enumerate() {
             add(PROFILES + i, name, *name == settings.profile);

@@ -9,8 +9,8 @@
 //! installed it, and that thread must own the state the hook reads.
 
 use crate::input::{send, take_mapper_box};
-use layerkey_core::keys::{Key, key};
-use layerkey_core::mapper::{Mapper, Output};
+use hotcaps_core::keys::{Key, key};
+use hotcaps_core::mapper::{Mapper, Output};
 use std::cell::RefCell;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
