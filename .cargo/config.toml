@@ -5,3 +5,7 @@ rustflags = [
   # Load Windows libraries only from System32, never from the program's own folder.
   "-Clink-arg=/DEPENDENTLOADFLAG:0x800",
 ]
+
+[env]
+# The editor's screenshot tests draw with Windows' own renderer, so pictures match on every PC.
+WGPU_BACKEND = "dx12"

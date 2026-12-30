@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{env, fs, io, path::PathBuf};
 
 const MAX_FILE: u64 = 1024 * 1024;
+/// How many letters a profile name can have.
+const MAX_NAME: usize = 40;
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Settings {
@@ -113,7 +115,13 @@ impl Store {
         let base = clean_name(wanted);
         let names: Vec<String> = self.names().iter().map(|n| n.to_lowercase()).collect();
         let free = |name: &String| !names.contains(&name.to_lowercase());
-        std::iter::once(base.clone()).chain((2..).map(|i| format!("{base} {i}"))).find(free).unwrap()
+        // A long name gets shorter, so the number still fits.
+        let numbered = (2..).map(|i| {
+            let number = format!(" {i}");
+            let start: String = base.chars().take(MAX_NAME - number.len()).collect();
+            start.trim_end().to_string() + &number
+        });
+        std::iter::once(base.clone()).chain(numbered).find(free).unwrap()
     }
 
     /// Writes to a second file first, so a crash can't leave half a profile.
@@ -134,7 +142,8 @@ pub fn read_profile(path: &std::path::Path) -> Result<Profile, String> {
 
 /// Removes what Windows doesn't allow in file names. Cleaning a cleaned name changes nothing.
 pub fn clean_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c)).take(40).collect();
+    let kept: String =
+        name.chars().filter(|c| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c)).take(MAX_NAME).collect();
     // Trim and drop trailing dots until stable, so "a . ." becomes "a" and stays "a".
     let mut kept = kept;
     loop {
@@ -304,5 +313,19 @@ mod tests {
             assert!(!clean.chars().any(|c| r#"\/:*?"<>|"#.contains(c)));
             assert!(!clean.trim_end_matches('.').is_empty());
         }
+    }
+
+    #[test]
+    fn a_free_name_can_always_be_saved() {
+        let dir = std::env::temp_dir().join(format!("layerkey-free-name-{}", std::process::id()));
+        let store = Store::at(dir.clone()).unwrap();
+        for wanted in ["é".repeat(60), format!("{} b", "a".repeat(37)), "...".into()] {
+            for _ in 0..12 {
+                let name = store.free_name(&wanted);
+                assert!(!store.names().contains(&name));
+                store.save(&name, &Profile::starter()).unwrap();
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }

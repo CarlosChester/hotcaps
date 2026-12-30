@@ -13,7 +13,7 @@ use crate::keys::should_reset;
 use layerkey_core::mapper::Mapper;
 use layerkey_core::profile::Profile;
 use layerkey_core::store::{Settings, Store};
-use layerkey_core::windows::{ENGINE_CLASS, RELOAD, start_sibling, wide};
+use layerkey_core::windows::{ENGINE_CLASS, RELOAD, set_starts_with_windows, start_sibling, wide};
 use std::cell::RefCell;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
@@ -38,6 +38,10 @@ thread_local! {
 
 fn main() {
     protect::keep_foreign_code_out();
+    // The installer asks for this. It can't do it itself, because it can run as another user.
+    if std::env::args().any(|option| option == "--start-with-windows") {
+        let _ = set_starts_with_windows(true);
+    }
     // Another instance is already running: hand the window to it and exit.
     let instance = unsafe {
         let class_name = wide(ENGINE_CLASS);

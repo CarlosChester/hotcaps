@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
@@ -74,10 +74,10 @@ impl Rig {
         store.save("Test", &profile).expect("the profile saves");
         store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
 
-        let engine = std::process::Command::new(env!("CARGO_BIN_EXE_layerkey"))
-            .env("APPDATA", &folder)
-            .spawn()
-            .expect("the engine binary starts");
+        // The test of the installer runs the installed engine.
+        let program = env::var("LAYERKEY_EXE").unwrap_or(env!("CARGO_BIN_EXE_layerkey").into());
+        let engine =
+            std::process::Command::new(program).env("APPDATA", &folder).spawn().expect("the engine binary starts");
         // From here on, a panic drops the rig, which stops the engine.
         let mut rig = Rig { _lock: lock, folder, store, engine, window: null_mut() };
         wait_for_engine();
@@ -152,6 +152,30 @@ impl Rig {
         }
     }
 
+    /// What a left click on the tray icon sends to the engine.
+    pub fn click_tray(&self) {
+        let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
+        assert!(!window.is_null(), "the engine is still running");
+        // The message is `tray::CLICK`.
+        unsafe { PostMessageW(window, WM_APP + 2, 0, WM_LBUTTONUP as LPARAM) };
+    }
+
+    /// The settings as they are on disk.
+    pub fn settings(&self) -> Settings {
+        self.store.settings()
+    }
+
+    /// Clicks the test window, so keys go to it again.
+    pub fn to_front(&self) {
+        click(150, 50);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.is_front() || unsafe { GetFocus() } != self.window {
+            assert!(Instant::now() < deadline, "the test window did not come to the front");
+            handle_messages();
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The flags of one Windows protection in the running engine.
     pub fn protection(&self, policy: PROCESS_MITIGATION_POLICY) -> u32 {
         let mut flags = 0u32;
@@ -163,14 +187,7 @@ impl Rig {
 
     /// Private bytes and working set of the running engine, from `K32GetProcessMemoryInfo`.
     pub fn memory(&self) -> (usize, usize) {
-        let mut counters = unsafe { zeroed::<PROCESS_MEMORY_COUNTERS_EX>() };
-        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        let engine = self.engine.as_raw_handle();
-        let ok = unsafe {
-            K32GetProcessMemoryInfo(engine, (&raw mut counters).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32)
-        };
-        assert!(ok != 0, "can't read the engine's memory");
-        (counters.PrivateUsage, counters.WorkingSetSize)
+        memory_of(self.engine.as_raw_handle())
     }
 
     /// CPU time of the running engine, kernel plus user, from `GetProcessTimes`.
@@ -242,7 +259,39 @@ impl Drop for Rig {
     }
 }
 
-/// The one function that calls `SendInput`. Everything but the releases in `Drop` goes through
+/// Private bytes and working set of a program.
+pub fn memory_of(program: HANDLE) -> (usize, usize) {
+    let mut counters = unsafe { zeroed::<PROCESS_MEMORY_COUNTERS_EX>() };
+    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let ok = unsafe { K32GetProcessMemoryInfo(program, (&raw mut counters).cast(), counters.cb) };
+    assert!(ok != 0, "can't read the program's memory");
+    (counters.PrivateUsage, counters.WorkingSetSize)
+}
+
+/// Waits, and answers Windows meanwhile, like every program with a window. Otherwise a click on
+/// another window can't take the focus from the test window.
+pub fn pause(milliseconds: u64) {
+    let end = Instant::now() + Duration::from_millis(milliseconds);
+    while Instant::now() < end {
+        handle_messages();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Clicks with the left mouse button at a place on the screen.
+pub fn click(x: i32, y: i32) {
+    unsafe { SetCursorPos(x, y) };
+    for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+        pause(50);
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..unsafe { zeroed() } } },
+        };
+        unsafe { SendInput(1, &raw const input, size_of::<INPUT>() as i32) };
+    }
+}
+
+/// The one function that sends keys. Everything but the releases in `Drop` goes through
 /// `Rig::send`, which checks the window in front first.
 fn inject(k: Key, down: bool) {
     let info = k.info();
