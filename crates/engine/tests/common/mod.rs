@@ -1,5 +1,8 @@
 //! Test helpers: start the engine in its own folder, and type at a real window on the test
 //! thread. Shared by the live tests in `live.rs`.
+// `common/mod.rs` is compiled into each test file separately, so a helper only one file uses
+// would warn as dead code in the others.
+#![allow(dead_code)]
 
 use layerkey_core::keys::{EXTENDED, Key, key};
 use layerkey_core::store::{Settings, Store};
@@ -13,10 +16,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentThreadId, GetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
+    AttachThreadInput, GetCurrentThreadId, GetProcessMitigationPolicy, GetProcessTimes, PROCESS_MITIGATION_POLICY,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -157,6 +161,39 @@ impl Rig {
         flags
     }
 
+    /// Private bytes and working set of the running engine, from `K32GetProcessMemoryInfo`.
+    pub fn memory(&self) -> (usize, usize) {
+        let mut counters = unsafe { zeroed::<PROCESS_MEMORY_COUNTERS_EX>() };
+        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let engine = self.engine.as_raw_handle();
+        let ok = unsafe {
+            K32GetProcessMemoryInfo(engine, (&raw mut counters).cast(), size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32)
+        };
+        assert!(ok != 0, "can't read the engine's memory");
+        (counters.PrivateUsage, counters.WorkingSetSize)
+    }
+
+    /// CPU time of the running engine, kernel plus user, from `GetProcessTimes`.
+    pub fn cpu_time(&self) -> Duration {
+        let [mut created, mut ended, mut kernel, mut user] = unsafe { zeroed::<[FILETIME; 4]>() };
+        let engine = self.engine.as_raw_handle();
+        let ok = unsafe { GetProcessTimes(engine, &mut created, &mut ended, &mut kernel, &mut user) };
+        assert!(ok != 0, "can't read the engine's CPU time");
+        Duration::from_nanos(filetime_to_nanos(kernel) + filetime_to_nanos(user))
+    }
+
+    /// One round trip: presses `sent`, and takes the time until the test window has received
+    /// `seen`. Then releases the key without timing it. Leaves the received list empty.
+    pub fn round_trip(&mut self, sent: Key, seen: Key) -> Duration {
+        let start = Instant::now();
+        self.send(sent, true);
+        wait_until_received(&format!("+{seen}"), start);
+        let press = start.elapsed();
+        self.send(sent, false);
+        wait_until_received(&format!("-{seen}"), Instant::now());
+        press
+    }
+
     /// The virtual keys the hardware reports down right now, from 8 to 254.
     pub fn held(&self) -> Vec<i32> {
         (8..=254).filter(|&vk| unsafe { GetAsyncKeyState(vk) }.is_negative()).collect()
@@ -235,6 +272,26 @@ fn handle_messages() {
     while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
         unsafe { DispatchMessageW(&message) };
     }
+}
+
+/// Handles messages in a tight loop, without sleeping, until the window has received the
+/// entry `name`, like `+F13` or `-F13`. Panics after 2 seconds, and empties the received list.
+fn wait_until_received(name: &str, start: Instant) {
+    let deadline = start + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        handle_messages();
+        if RECEIVED.with(|received| received.borrow().last().is_some_and(|e| e == name)) {
+            RECEIVED.take();
+            return;
+        }
+    }
+    panic!("the test window did not receive {name} within 2 seconds");
+}
+
+/// Turns a `FILETIME` into nanoseconds, like a `Duration` from 100ns ticks.
+fn filetime_to_nanos(time: FILETIME) -> u64 {
+    let ticks = ((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64;
+    ticks.saturating_mul(100)
 }
 
 /// A fresh folder for each test.
