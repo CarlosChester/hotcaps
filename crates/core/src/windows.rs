@@ -10,6 +10,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_
 
 pub const ENGINE_CLASS: &str = "LayerkeyEngine";
 pub const EDITOR_TITLE: &str = "Layerkey";
+/// The name that the window library gives its windows.
+pub const EDITOR_CLASS: &str = "Window Class";
 /// Tells the engine that a file changed.
 pub const RELOAD: u32 = WM_APP + 1;
 

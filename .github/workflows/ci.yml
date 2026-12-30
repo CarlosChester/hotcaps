@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Two jobs at the same time, each with its own cache, so results come back sooner.
+  # Three jobs at the same time, each with its own cache, so results come back sooner.
   checks:
     strategy:
       fail-fast: false
@@ -28,6 +28,9 @@ jobs:
           - name: test
             # The second part presses real keys. It is here because this job has built the editor.
             run: cargo test --workspace --locked && cargo test -p layerkey-editor --locked -- --ignored --test-threads=1
+          - name: app
+            # The real engine opens the real editor, both built like a release.
+            run: cargo build --workspace --release --locked && cargo test -p layerkey --test app --release --locked -- --ignored --nocapture
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 25

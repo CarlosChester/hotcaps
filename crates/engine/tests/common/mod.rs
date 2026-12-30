@@ -152,6 +152,30 @@ impl Rig {
         }
     }
 
+    /// What a left click on the tray icon sends to the engine.
+    pub fn click_tray(&self) {
+        let window = unsafe { FindWindowW(wide(ENGINE_CLASS).as_ptr(), null()) };
+        assert!(!window.is_null(), "the engine is still running");
+        // The message is `tray::CLICK`.
+        unsafe { PostMessageW(window, WM_APP + 2, 0, WM_LBUTTONUP as LPARAM) };
+    }
+
+    /// The settings as they are on disk.
+    pub fn settings(&self) -> Settings {
+        self.store.settings()
+    }
+
+    /// Brings the test window back to the front, so keys go to it again.
+    pub fn to_front(&self) {
+        bring_to_front(self.window);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.is_front() {
+            assert!(Instant::now() < deadline, "the test window did not come to the front");
+            handle_messages();
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The flags of one Windows protection in the running engine.
     pub fn protection(&self, policy: PROCESS_MITIGATION_POLICY) -> u32 {
         let mut flags = 0u32;

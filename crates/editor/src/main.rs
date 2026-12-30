@@ -13,9 +13,45 @@ mod theme;
 
 use eframe::egui;
 use layerkey_core::store::Store;
-use layerkey_core::windows::{EDITOR_TITLE, label, reload_engine};
+use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, label, reload_engine, wide};
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-fn main() -> eframe::Result {
+fn main() {
+    if already_open() {
+        return;
+    }
+    // Without this message, a click on the tray icon would seem to do nothing.
+    if let Err(error) = run() {
+        let text = wide(&format!("Layerkey can't open its window.\n\n{error}"));
+        unsafe { MessageBoxW(null_mut(), text.as_ptr(), wide(EDITOR_TITLE).as_ptr(), MB_ICONERROR) };
+    }
+}
+
+/// Whether the editor is open already. Then its window comes to the front, because two editors
+/// would write over each other's changes.
+fn already_open() -> bool {
+    unsafe {
+        // Windows keeps the name until this program ends. Looking for the window alone isn't enough:
+        // a double-click on the tray icon starts two editors before either has one.
+        CreateMutexW(null(), 0, wide("LayerkeyEditor").as_ptr());
+        if GetLastError() != ERROR_ALREADY_EXISTS {
+            return false;
+        }
+        let window = FindWindowW(wide(EDITOR_CLASS).as_ptr(), wide(EDITOR_TITLE).as_ptr());
+        if !window.is_null() {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            SetForegroundWindow(window);
+        }
+        true
+    }
+}
+
+fn run() -> eframe::Result {
     let viewport =
         egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 620.0]);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
