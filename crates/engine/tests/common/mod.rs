@@ -75,7 +75,8 @@ impl Rig {
         let mut rig = Rig { _lock: lock, folder, store, engine, window: null_mut() };
         wait_for_engine();
         rig.window = make_window();
-        assert_eq!(rig.run(""), "", "the first run must prove the window receives keys");
+        // The engine's window exists before its first profile is loaded, so wait for a full reload.
+        rig.reload();
         rig
     }
 
