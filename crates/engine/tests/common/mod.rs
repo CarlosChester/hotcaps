@@ -268,11 +268,21 @@ pub fn memory_of(program: HANDLE) -> (usize, usize) {
     (counters.PrivateUsage, counters.WorkingSetSize)
 }
 
+/// Waits, and answers Windows meanwhile, like every program with a window. Otherwise a click on
+/// another window can't take the focus from the test window.
+pub fn pause(milliseconds: u64) {
+    let end = Instant::now() + Duration::from_millis(milliseconds);
+    while Instant::now() < end {
+        handle_messages();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Clicks with the left mouse button at a place on the screen.
 pub fn click(x: i32, y: i32) {
     unsafe { SetCursorPos(x, y) };
     for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
-        thread::sleep(Duration::from_millis(50));
+        pause(50);
         let input = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..unsafe { zeroed() } } },

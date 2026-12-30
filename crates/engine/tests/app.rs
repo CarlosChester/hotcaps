@@ -3,11 +3,10 @@
 
 mod common;
 
-use common::{Rig, click, memory_of};
+use common::{Rig, click, memory_of, pause};
 use layerkey_core::windows::{EDITOR_CLASS, EDITOR_TITLE, wide};
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -31,7 +30,7 @@ impl Editor {
             if let Some(text) = error_message() {
                 panic!("the editor shows an error: {text}");
             }
-            sleep(Duration::from_millis(5));
+            pause(5);
         }
         panic!("the editor did not open");
     }
@@ -48,11 +47,15 @@ impl Editor {
         }
     }
 
+    /// Puts the window below the test window, so neither covers the other.
+    fn place(&self) {
+        unsafe { SetWindowPos(self.0, HWND_TOP, 60, 110, 940, 640, SWP_SHOWWINDOW) };
+        pause(1000);
+    }
+
     /// Clicks the switch, which is at the right end of the bar.
     fn click_switch(&self) {
         unsafe {
-            SetWindowPos(self.0, HWND_TOP, 60, 110, 940, 640, SWP_SHOWWINDOW);
-            sleep(Duration::from_millis(500));
             let scale = GetDpiForWindow(self.0) as f32 / 96.0;
             let mut inside: RECT = zeroed();
             GetClientRect(self.0, &mut inside);
@@ -69,7 +72,7 @@ impl Drop for Editor {
         unsafe { PostMessageW(self.0, WM_CLOSE, 0, 0) };
         let deadline = Instant::now() + Duration::from_secs(5);
         while !editors().is_empty() && Instant::now() < deadline {
-            sleep(Duration::from_millis(10));
+            pause(10);
         }
     }
 }
@@ -109,7 +112,7 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
-        sleep(Duration::from_millis(10));
+        pause(10);
     }
 }
 
@@ -126,15 +129,18 @@ fn the_tray_opens_one_editor_and_its_changes_reach_the_keys() {
     rig.click_tray();
     let editor = Editor::wait();
     println!("the editor opened in {} ms", start.elapsed().as_millis());
-    sleep(Duration::from_secs(2));
+    pause(2000);
     println!("the editor uses {} MB of memory", editor.memory());
     assert_eq!(editors().len(), 1, "a double-click opens one editor");
 
-    for on in [false, true] {
+    editor.place();
+    for on in [false, true, false, true, false, true] {
         editor.click_switch();
+        let clicked = Instant::now();
         wait_for("the switch changes the settings", || rig.settings().on == on);
+        println!("the switch reacted in {} ms", clicked.elapsed().as_millis());
         // The editor tells the engine right after it has saved.
-        sleep(Duration::from_millis(300));
+        pause(300);
         rig.to_front();
         assert_eq!(rig.run("+Q -Q"), if on { "+W -W" } else { "+Q -Q" }, "switched on: {on}");
     }

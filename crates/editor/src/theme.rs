@@ -99,6 +99,9 @@ pub fn install(ctx: &Context) {
     visuals.selection.bg_fill = BUTTON_PRESSED;
     ctx.set_visuals_of(Theme::Light, visuals);
     ctx.style_mut_of(Theme::Light, |style| {
+        // Without animations, the window is only drawn again when something changes. Drawing is slow
+        // on a PC without a graphics card.
+        style.animation_time = 0.0;
         style.text_styles.insert(TextStyle::Body, regular(14.0));
         style.text_styles.insert(TextStyle::Button, semibold(14.0));
         style.spacing.button_padding = vec2(14.0, 6.0);
