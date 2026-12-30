@@ -7,6 +7,7 @@ use layerkey_core::windows::{ENGINE_CLASS, RELOAD, wide};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::mem::zeroed;
+use std::os::windows::io::AsRawHandle;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -14,7 +15,9 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, GetProcessMitigationPolicy, PROCESS_MITIGATION_POLICY,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -143,6 +146,15 @@ impl Rig {
             let _ = self.engine.kill();
             let _ = self.engine.wait();
         }
+    }
+
+    /// The flags of one Windows protection in the running engine.
+    pub fn protection(&self, policy: PROCESS_MITIGATION_POLICY) -> u32 {
+        let mut flags = 0u32;
+        let engine = self.engine.as_raw_handle();
+        let ok = unsafe { GetProcessMitigationPolicy(engine, policy, (&raw mut flags).cast(), size_of::<u32>()) };
+        assert!(ok != 0, "can't read protection {policy}");
+        flags
     }
 
     /// The virtual keys the hardware reports down right now, from 8 to 254.

@@ -3,6 +3,9 @@
 //! `cargo test -p layerkey --test live -- --ignored`, and don't type meanwhile.
 
 mod common;
+#[path = "../src/protect.rs"]
+#[allow(dead_code)]
+mod protect;
 use common::Rig;
 
 const CAPS_W: &str = r#""function_keys":[{"hold":"CapsLock","keys":{"W":"Up"}}]"#;
@@ -14,6 +17,15 @@ fn caps_and_w_is_up() {
     assert_eq!(rig.run("+CapsLock +W -W -CapsLock"), "+Up -Up");
     assert_eq!(rig.run("+W -W"), "+W -W");
     assert!(rig.held().is_empty(), "nothing is held at the end");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn foreign_code_is_kept_out() {
+    let rig = Rig::start(CAPS_W);
+    for (policy, flags) in protect::PROTECTIONS {
+        assert_eq!(rig.protection(policy) & flags, flags, "protection {policy} is off");
+    }
 }
 
 #[test]

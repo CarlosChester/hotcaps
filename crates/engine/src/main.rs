@@ -6,6 +6,7 @@
 
 mod input;
 mod keys;
+mod protect;
 mod tray;
 
 use crate::keys::should_reset;
@@ -36,6 +37,7 @@ thread_local! {
 }
 
 fn main() {
+    protect::keep_foreign_code_out();
     // Another instance is already running: hand the window to it and exit.
     let instance = unsafe {
         let class_name = wide(ENGINE_CLASS);

@@ -1,0 +1,7 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  # Build Microsoft's C runtime in, so people don't have to install it.
+  "-Ctarget-feature=+crt-static",
+  # Load Windows libraries only from System32, never from the program's own folder.
+  "-Clink-arg=/DEPENDENTLOADFLAG:0x800",
+]
