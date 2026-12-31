@@ -203,7 +203,7 @@ mod tests {
     use super::*;
 
     fn settings(on: bool) -> Settings {
-        Settings { profile: "My 60%".to_string(), on }
+        Settings { profile: "My 60%".to_string(), on, mouse: Default::default() }
     }
 
     #[test]

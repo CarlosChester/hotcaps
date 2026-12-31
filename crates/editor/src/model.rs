@@ -490,7 +490,7 @@ pub mod tests {
         let temp = temp();
         let store = store(&temp);
         store.save("Test", &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi })).unwrap();
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).unwrap();
+        store.save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() }).unwrap();
         // A new folder gets a first profile of its own.
         store.delete("My 60%").unwrap();
         NOTICES.with(|count| count.set(0));
@@ -625,7 +625,7 @@ pub mod tests {
         let temp = temp();
         let store = store(&temp);
         store.save("Test", &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi })).unwrap();
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).unwrap();
+        store.save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() }).unwrap();
         let bytes = b"not a profile";
         fs::write(temp.path().join("profiles").join("Test.json"), bytes).unwrap();
         NOTICES.with(|count| count.set(0));

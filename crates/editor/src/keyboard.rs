@@ -5,6 +5,7 @@ use crate::theme;
 use eframe::egui::{Color32, FontId, Galley, Painter, Rect, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 use hotcaps_core::keyboard::{Cap, Keyboard};
 use hotcaps_core::keys::{Action, Key, Mods, key};
+use hotcaps_core::mouse::Mouse;
 use std::sync::Arc;
 
 /// The width of a normal key in pixels, when there is room for it.
@@ -137,6 +138,19 @@ pub fn full_name(key: Key, label: fn(Key) -> String) -> String {
 pub fn describe(action: Action, label: fn(Key) -> String) -> String {
     match action {
         Action::Off => "Off".into(),
+        Action::Mouse(mouse) => match mouse {
+            Mouse::Up => "Mouse ↑",
+            Mouse::Down => "Mouse ↓",
+            Mouse::Left => "Mouse ←",
+            Mouse::Right => "Mouse →",
+            Mouse::LeftClick => "Click",
+            Mouse::RightClick => "Right click",
+            Mouse::MiddleClick => "Middle click",
+            Mouse::ScrollUp => "Scroll ↑",
+            Mouse::ScrollDown => "Scroll ↓",
+            Mouse::Slow => "Slow",
+        }
+        .into(),
         Action::Send(mods, sent) => {
             let held = Mods::ALL.into_iter().filter(|(modifier, ..)| mods.has(*modifier));
             let mut names: Vec<String> = held.map(|(.., id)| label(key(id))).collect();
@@ -173,6 +187,8 @@ mod tests {
             ("Up", "↑"),
             ("VolumeUp", "Vol +"),
             ("Off", "Off"),
+            ("MouseLeft", "Mouse ←"),
+            ("LeftClick", "Click"),
         ] {
             let action = input.parse::<Action>().unwrap();
             assert_eq!(describe(action, label), expected, "for {input}");

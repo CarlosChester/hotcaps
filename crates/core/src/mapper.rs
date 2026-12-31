@@ -1,6 +1,7 @@
 //! Decides what each key press becomes. No Windows calls, so it can be tested on its own.
 
 use crate::keys::{Action, COUNT, Key, Mods, key};
+use crate::mouse::{Mouse, Pointer};
 use crate::profile::{Bindings, Profile};
 
 /// A function key held for longer than this no longer counts as a tap.
@@ -12,9 +13,9 @@ fn key_id(i: usize) -> Key {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Output {
-    pub key: Key,
-    pub down: bool,
+pub enum Output {
+    Key { key: Key, down: bool },
+    Mouse { mouse: Mouse, down: bool },
 }
 
 /// What a physical key is doing right now. It is fixed when the key goes down, so letting go of
@@ -27,6 +28,7 @@ enum Held {
     Swallowed,
     Sending(Key),
     Shortcut(Mods, Key),
+    Mouse(Mouse),
     Function(u8),
 }
 
@@ -53,12 +55,20 @@ pub struct Mapper {
     held: [Held; COUNT],
     /// Function keys that are down, oldest first.
     active: Vec<u8>,
+    /// Where the mouse keys take the cursor. It needs a clock, so the engine runs it.
+    pub pointer: Pointer,
 }
 
 impl Mapper {
     /// Changes nothing. Used while HotCaps is off.
     pub fn off() -> Self {
-        Mapper { base: [None; COUNT], functions: Vec::new(), held: [Held::No; COUNT], active: Vec::new() }
+        Mapper {
+            base: [None; COUNT],
+            functions: Vec::new(),
+            held: [Held::No; COUNT],
+            active: Vec::new(),
+            pointer: Pointer::default(),
+        }
     }
 
     pub fn new(profile: &Profile) -> Self {
@@ -91,7 +101,7 @@ impl Mapper {
     pub fn event(&mut self, key: Key, down: bool, now: u32, out: &mut Vec<Output>) -> bool {
         match (down, self.held[key.index()]) {
             (true, Held::No) => self.press(key, now, out),
-            (true, Held::Sending(k)) => out.push(Output { key: k, down: true }),
+            (true, Held::Sending(k)) => out.push(Output::Key { key: k, down: true }),
             // Holding Ctrl+Z may repeat. Holding Alt+F4 must not close every window.
             (true, Held::Shortcut(mods, k)) if !mods.has(Mods::ALT.with(Mods::WIN)) => self.shortcut(mods, k, out),
             (true, _) => {}
@@ -99,7 +109,8 @@ impl Mapper {
                 self.held[key.index()] = Held::No;
                 match held {
                     Held::No | Held::Untouched => return false,
-                    Held::Sending(k) => out.push(Output { key: k, down: false }),
+                    Held::Sending(k) => out.push(Output::Key { key: k, down: false }),
+                    Held::Mouse(mouse) => out.push(Output::Mouse { mouse, down: false }),
                     Held::Function(i) => self.release_function(i, now, out),
                     Held::Swallowed | Held::Shortcut(..) => {}
                 }
@@ -122,8 +133,12 @@ impl Mapper {
             match self.resolve(key) {
                 None => Held::Untouched,
                 Some(Action::Off) => Held::Swallowed,
+                Some(Action::Mouse(mouse)) => {
+                    out.push(Output::Mouse { mouse, down: true });
+                    Held::Mouse(mouse)
+                }
                 Some(Action::Send(Mods::NONE, k)) => {
-                    out.push(Output { key: k, down: true });
+                    out.push(Output::Key { key: k, down: true });
                     Held::Sending(k)
                 }
                 Some(Action::Send(mods, k)) => {
@@ -138,28 +153,30 @@ impl Mapper {
     fn release_function(&mut self, i: u8, now: u32, out: &mut Vec<Output>) {
         self.active.retain(|&a| a != i);
         let f = &self.functions[i as usize];
-        if let Some(Action::Send(mods, k)) = f.tap
-            && !f.used
-            && now.wrapping_sub(f.since) < TAP_MS
-        {
-            self.shortcut(mods, k, out);
+        if f.used || now.wrapping_sub(f.since) >= TAP_MS {
+            return;
+        }
+        match f.tap {
+            Some(Action::Send(mods, k)) => self.shortcut(mods, k, out),
+            Some(Action::Mouse(mouse)) => out.extend([true, false].map(|down| Output::Mouse { mouse, down })),
+            Some(Action::Off) | None => {}
         }
     }
 
     /// Sends a whole shortcut at once, leaving alone the modifiers the user already holds.
     fn shortcut(&self, mods: Mods, k: Key, out: &mut Vec<Output>) {
-        let first = out.len();
         let mods = mods.without(self.modifiers());
         for (m, _, id) in Mods::ALL {
             if mods.has(m) {
-                out.push(Output { key: key(id), down: true });
+                out.push(Output::Key { key: key(id), down: true });
             }
         }
-        let pressed = out.len();
-        out.push(Output { key: k, down: true });
-        out.push(Output { key: k, down: false });
-        for i in (first..pressed).rev() {
-            out.push(Output { down: false, ..out[i] });
+        out.push(Output::Key { key: k, down: true });
+        out.push(Output::Key { key: k, down: false });
+        for (m, _, id) in Mods::ALL.into_iter().rev() {
+            if mods.has(m) {
+                out.push(Output::Key { key: key(id), down: false });
+            }
         }
     }
 
@@ -178,14 +195,15 @@ impl Mapper {
     }
 
     /// Lets go of everything, for when Windows stops telling us about keys (lock screen, sleep).
-    /// Sends a key-up for every key Windows saw as down, both the ones we sent and the ones
-    /// that passed through untouched, then marks nothing as held. A release that never comes
-    /// back (Win+L swallowing the Win release) can't then leave Windows or us stuck.
+    /// Sends a release for every key and mouse button Windows saw as down, both the ones we sent
+    /// and the ones that passed through untouched, then marks nothing as held. A release that
+    /// never comes back (Win+L swallowing the Win release) can't then leave Windows or us stuck.
     pub fn release_all(&mut self, out: &mut Vec<Output>) {
         for (i, held) in self.held.iter_mut().enumerate() {
             match *held {
-                Held::Sending(k) => out.push(Output { key: k, down: false }),
-                Held::Untouched => out.push(Output { key: key_id(i), down: false }),
+                Held::Sending(k) => out.push(Output::Key { key: k, down: false }),
+                Held::Untouched => out.push(Output::Key { key: key_id(i), down: false }),
+                Held::Mouse(mouse) => out.push(Output::Mouse { mouse, down: false }),
                 _ => {}
             }
             *held = Held::No;
@@ -217,9 +235,12 @@ mod tests {
                 let (down, k) = (e.starts_with('+'), key(&e[1..]));
                 let mut out = Vec::new();
                 if !self.mapper.event(k, down, self.now, &mut out) {
-                    out.push(Output { key: k, down });
+                    out.push(Output::Key { key: k, down });
                 }
-                seen.extend(out.iter().map(|o| format!("{}{}", if o.down { '+' } else { '-' }, o.key)));
+                seen.extend(out.iter().map(|o| match o {
+                    Output::Key { key, down } => format!("{}{key}", if *down { '+' } else { '-' }),
+                    Output::Mouse { mouse, down } => format!("{}{}", if *down { '+' } else { '-' }, mouse.id()),
+                }));
             }
             seen.join(" ")
         }
@@ -293,7 +314,7 @@ mod tests {
         r.run("+CapsLock +W");
         let mut out = Vec::new();
         r.mapper.release_all(&mut out);
-        assert_eq!(out, [Output { key: key("Up"), down: false }]);
+        assert_eq!(out, [Output::Key { key: key("Up"), down: false }]);
         assert_eq!(r.run("+W -W"), "+W -W");
     }
 
@@ -306,7 +327,7 @@ mod tests {
         assert_eq!(r.run("+LeftWin"), "+LeftWin");
         let mut out = Vec::new();
         r.mapper.release_all(&mut out);
-        assert_eq!(out, [Output { key: key("LeftWin"), down: false }]);
+        assert_eq!(out, [Output::Key { key: key("LeftWin"), down: false }]);
         // Win is free again: Win+E sends Win down, E down, E up, Win up.
         assert_eq!(r.run("+E"), "+LeftWin +E -E -LeftWin");
     }
@@ -322,8 +343,11 @@ mod tests {
         r.mapper.release_all(&mut out);
         // release_all must send Ups for Sending keys and Untouched keys. LeftShift was Untouched,
         // so old code misses its Up. Assert both ups are present.
-        assert!(out.iter().any(|o| o.key == key("Up") && !o.down), "release_all did not send Up up");
-        assert!(out.iter().any(|o| o.key == key("LeftShift") && !o.down), "release_all did not send LeftShift up");
+        assert!(out.contains(&Output::Key { key: key("Up"), down: false }), "release_all did not send Up up");
+        assert!(
+            out.contains(&Output::Key { key: key("LeftShift"), down: false }),
+            "release_all did not send LeftShift up"
+        );
         // CapsLock turns the held W into Down; repeating W and releasing it leaves nothing.
         assert_eq!(r.run("+CapsLock +W +W -W -CapsLock"), "+Down +Down -Down");
         // W is untouched again and sends Up on its own.
@@ -331,20 +355,51 @@ mod tests {
         assert_eq!(r.mapper.modifiers(), Mods::NONE);
     }
 
+    #[test]
+    fn mouse_keys_are_held_and_never_repeat() {
+        let mut r = Rig::new(
+            r#""function_keys":[{"hold":"CapsLock","tap":"RightClick","keys":{"U":"LeftClick","L":"MouseRight"}}]"#,
+        );
+        assert_eq!(r.run("+CapsLock +U +U +L +L -L -U"), "+LeftClick +MouseRight -MouseRight -LeftClick");
+        // Letting go of Caps Lock first keeps the drag until its own key is up.
+        assert_eq!(r.run("+U -CapsLock +U -U +U -U"), "+LeftClick -LeftClick +U -U");
+        assert_eq!(r.run("+CapsLock -CapsLock"), "+RightClick -RightClick");
+        assert_eq!(
+            r.run("+LeftShift +CapsLock +U -U -CapsLock -LeftShift"),
+            "+LeftShift +LeftClick -LeftClick -LeftShift"
+        );
+        r.run("+CapsLock +U +L");
+        let mut out = Vec::new();
+        r.mapper.release_all(&mut out);
+        for mouse in [Mouse::LeftClick, Mouse::Right] {
+            assert!(out.contains(&Output::Mouse { mouse, down: false }), "{mouse:?} is stuck");
+        }
+    }
+
     /// Keys Windows believes are held: everything the mapper sends plus the original keys it
     /// lets through. A key is in the set while it has a pending press and no release.
     struct Windows {
         down: [bool; COUNT],
+        mouse: [bool; Mouse::ALL.len()],
     }
     impl Windows {
         fn new() -> Self {
-            Windows { down: [false; COUNT] }
+            Windows { down: [false; COUNT], mouse: [false; Mouse::ALL.len()] }
         }
         fn apply(&mut self, key: Key, is_down: bool) {
             self.down[key.index()] = is_down;
         }
-        fn held(&self) -> Vec<Key> {
-            Key::all().filter(|k| self.down[k.index()]).collect()
+        fn send(&mut self, sent: Vec<Output>) {
+            for output in sent {
+                match output {
+                    Output::Key { key, down } => self.apply(key, down),
+                    Output::Mouse { mouse, down } => self.mouse[mouse as usize] = down,
+                }
+            }
+        }
+        fn held(&self) -> Vec<&'static str> {
+            let keys = Key::all().filter(|k| self.down[k.index()]).map(|k| k.info().id);
+            keys.chain(Mouse::ALL.into_iter().filter(|(m, _)| self.mouse[*m as usize]).map(|(_, id)| id)).collect()
         }
     }
 
@@ -352,6 +407,9 @@ mod tests {
     fn random_action(rng: &mut Rng, keys: &[Key]) -> Action {
         if rng.below(8) == 0 {
             return Action::Off;
+        }
+        if rng.below(5) == 0 {
+            return Action::Mouse(rng.pick(&Mouse::ALL).0);
         }
         let mut mods = Mods::NONE;
         for (m, ..) in Mods::ALL {
@@ -408,7 +466,7 @@ mod tests {
     /// key that is already down. Returns the keys still held by Windows after every physical
     /// key is released, the modifiers the mapper still believes, and how many times a function
     /// key was active while a changed key was pressed.
-    fn random_case(rng: &mut Rng, keys: &[Key], release_all: bool) -> (Vec<Key>, Mods, u64) {
+    fn random_case(rng: &mut Rng, keys: &[Key], release_all: bool) -> (Vec<&'static str>, Mods, u64) {
         let profile = random_profile(rng, keys);
         let mut mapper = Mapper::new(&profile);
         let mut windows = Windows::new();
@@ -428,9 +486,7 @@ mod tests {
             if !mapper.event(k, down, now, &mut out) {
                 windows.apply(k, down);
             }
-            for o in out {
-                windows.apply(o.key, o.down);
-            }
+            windows.send(out);
             if down && !physical.contains(&k) {
                 physical.push(k);
             } else if !down {
@@ -439,9 +495,7 @@ mod tests {
             if release_all && rng.below(20) == 0 {
                 let mut out = Vec::new();
                 mapper.release_all(&mut out);
-                for o in out {
-                    windows.apply(o.key, o.down);
-                }
+                windows.send(out);
             }
         }
         // Let go of every physical key.
@@ -451,9 +505,7 @@ mod tests {
             if !mapper.event(k, false, now, &mut out) {
                 windows.apply(k, false);
             }
-            for o in out {
-                windows.apply(o.key, o.down);
-            }
+            windows.send(out);
         }
         (windows.held(), mapper.modifiers(), meets)
     }

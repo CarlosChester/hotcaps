@@ -729,7 +729,7 @@ mod tests {
         let (kept, mut editor) = editor();
         let store = store(&kept.0);
         store.save("Games", &shared()).unwrap();
-        store.save_settings(&Settings { profile: "My 60%".into(), on: false }).unwrap();
+        store.save_settings(&Settings { profile: "My 60%".into(), on: false, mouse: Default::default() }).unwrap();
         choose(&mut editor, "Rename…");
         editor.event(egui::Event::WindowFocused(true));
         editor.run();
@@ -738,7 +738,7 @@ mod tests {
         press(&mut editor, egui::Key::Escape);
 
         choose(&mut editor, "Delete…");
-        store.save_settings(&Settings { profile: "Games".into(), on: false }).unwrap();
+        store.save_settings(&Settings { profile: "Games".into(), on: false, mouse: Default::default() }).unwrap();
         editor.event(egui::Event::WindowFocused(true));
         editor.run();
         assert!(!dialog_is_open(&editor), "it asked about the other profile");

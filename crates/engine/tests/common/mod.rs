@@ -72,7 +72,9 @@ impl Rig {
         let store = Store::at(folder.join("HotCaps")).expect("the store opens in the temporary folder");
         let profile = profile_from_json(json);
         store.save("Test", &profile).expect("the profile saves");
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
+        store
+            .save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() })
+            .expect("the settings save");
 
         // The test of the installer runs the installed engine.
         let program = env::var("HOTCAPS_EXE").unwrap_or(env!("CARGO_BIN_EXE_hotcaps").into());

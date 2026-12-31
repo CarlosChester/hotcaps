@@ -39,23 +39,35 @@ impl FunctionKey {
     }
 }
 
+/// Reads changes written as "Esc=Backquote 4=Alt+F4". For text in the source, which the tests cover.
+fn pairs(text: &'static str) -> impl Iterator<Item = (Key, Action)> {
+    text.split_whitespace().map(|pair| {
+        let (from, to) = pair.split_once('=').unwrap();
+        (key(from), to.parse().unwrap())
+    })
+}
+
 impl Profile {
     pub fn empty(keyboard: Keyboard) -> Self {
         Profile { keyboard, keys: Bindings::new(), function_keys: Vec::new() }
     }
 
-    /// The profile people start with: a 60% keyboard with the missing keys under Caps Lock.
+    /// Mouse keys for the right hand. They are free in the starter profile, whose arrows are on the left.
+    pub fn mouse_keys() -> impl Iterator<Item = (Key, Action)> {
+        pairs(
+            "I=MouseUp J=MouseLeft K=MouseDown L=MouseRight U=LeftClick O=RightClick Y=ScrollUp H=ScrollDown \
+             N=MouseSlow",
+        )
+    }
+
+    /// The profile people start with: a 60% keyboard with the missing keys and the mouse under Caps Lock.
     pub fn starter() -> Self {
         let mut caps = FunctionKey::new(key("CapsLock"));
-        for pair in "Esc=Backquote 1=F1 2=F2 3=F3 4=Alt+F4 5=F5 6=F6 7=F7 8=F8 9=F9 0=F10 Minus=F11 \
-                     Equal=F12 Backspace=Delete W=Up A=Left S=Down D=Right Q=Home E=End R=PageUp \
-                     F=PageDown P=PrintScreen LeftBracket=VolumeDown RightBracket=VolumeUp \
-                     Backslash=Mute Space=PlayPause"
-            .split_whitespace()
-        {
-            let (from, to) = pair.split_once('=').unwrap();
-            caps.keys.insert(key(from), to.parse().unwrap());
-        }
+        let missing = "Esc=Backquote 1=F1 2=F2 3=F3 4=Alt+F4 5=F5 6=F6 7=F7 8=F8 9=F9 0=F10 Minus=F11 \
+                       Equal=F12 Backspace=Delete W=Up A=Left S=Down D=Right Q=Home E=End R=PageUp \
+                       F=PageDown P=PrintScreen LeftBracket=VolumeDown RightBracket=VolumeUp \
+                       Backslash=Mute Space=PlayPause";
+        caps.keys.extend(pairs(missing).chain(Profile::mouse_keys()));
         let mut profile = Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi });
         profile.function_keys.push(caps);
         profile
@@ -85,6 +97,8 @@ mod tests {
         let p = Profile::starter();
         assert_eq!(Profile::from_json(&p.to_json()), Ok(p.clone()));
         assert!(p.to_json().contains(r#""4": "Alt+F4""#));
+        // No two of its changes are for the same key.
+        assert_eq!(p.function_keys[0].keys.len(), 27 + Profile::mouse_keys().count());
     }
 
     #[test]

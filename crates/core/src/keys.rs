@@ -4,6 +4,7 @@
 //! on every keyboard language. A key that is *sent* uses its virtual-key code, so "Ctrl+C" means
 //! the letter C. Punctuation has no fixed code (`vk` is 0) and is sent by position.
 
+use crate::mouse::Mouse;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};
 
@@ -215,10 +216,11 @@ impl Mods {
     }
 }
 
-/// What a key does instead of its normal job. Written as "Alt+F4", "Up" or "Off".
+/// What a key does instead of its normal job. Written as "Alt+F4", "Up", "LeftClick" or "Off".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Send(Mods, Key),
+    Mouse(Mouse),
     Off,
 }
 
@@ -226,6 +228,7 @@ impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Action::Off => f.write_str("Off"),
+            Action::Mouse(mouse) => f.write_str(mouse.id()),
             Action::Send(mods, key) => {
                 for (m, name, _) in Mods::ALL {
                     if mods.has(m) {
@@ -242,6 +245,9 @@ impl FromStr for Action {
     fn from_str(s: &str) -> Result<Self, String> {
         if s == "Off" {
             return Ok(Action::Off);
+        }
+        if let Some(mouse) = Mouse::from_id(s) {
+            return Ok(Action::Mouse(mouse));
         }
         let mut mods = Mods::NONE;
         let mut parts: Vec<&str> = s.split('+').collect();
@@ -296,10 +302,10 @@ mod tests {
 
     #[test]
     fn actions_round_trip_as_text() {
-        for text in ["Alt+F4", "Ctrl+Shift+Alt+Win+Equal", "Up", "Off"] {
+        for text in ["Alt+F4", "Ctrl+Shift+Alt+Win+Equal", "Up", "Off", "MouseUp", "LeftClick", "MouseSlow"] {
             assert_eq!(text.parse::<Action>().unwrap().to_string(), text);
         }
-        for bad in ["", "Alt+", "Hyper+A", "f4", "Alt+Off"] {
+        for bad in ["", "Alt+", "Hyper+A", "f4", "Alt+Off", "Ctrl+LeftClick"] {
             assert!(bad.parse::<Action>().is_err(), "{bad} should be rejected");
         }
     }

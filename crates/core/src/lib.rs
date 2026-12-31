@@ -3,6 +3,7 @@
 pub mod keyboard;
 pub mod keys;
 pub mod mapper;
+pub mod mouse;
 pub mod profile;
 pub mod store;
 pub mod windows;
