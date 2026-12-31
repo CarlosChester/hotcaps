@@ -237,7 +237,9 @@ fn clicks_and_scrolling_reach_the_program() {
     put_cursor(150, 50);
     assert_eq!(rig.run("+U -U +M -M"), "+LeftClick -LeftClick +MiddleClick -MiddleClick");
     assert_eq!(rig.run("+O -O"), "+RightClick -RightClick");
-    assert_eq!(rig.run("+Y -Y +H -H"), "wheel+120 wheel-120");
+    // One by one, because Windows adds up scrolling that a program hasn't read yet.
+    assert_eq!(rig.run("+Y -Y"), "wheel+120");
+    assert_eq!(rig.run("+H -H"), "wheel-120");
     // A held click key is one press, so moving meanwhile drags.
     assert_eq!(rig.run("+U +U +L -L +U -U"), "+LeftClick -LeftClick");
     assert_eq!(cursor(), (160, 50));
