@@ -79,6 +79,7 @@ mod tests {
     use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
     use hotcaps_core::keyboard::{Keyboard, Shape, Size};
     use hotcaps_core::keys::{Action, key};
+    use hotcaps_core::mouse::{MouseSettings, Speed, Step};
     use hotcaps_core::profile::{FunctionKey, Profile};
     use hotcaps_core::store::Settings;
     use std::cell::{Cell, RefCell};
@@ -330,7 +331,7 @@ mod tests {
     fn recording_can_be_cancelled() {
         let (_kept, mut editor) = editor();
         let before = editor.state().model.profile().clone();
-        for stop in ["Press the keys now", "Media", "Y", "+ Add function key", "Esc key", "another window"] {
+        for stop in ["Press the keys now", "Media", "V", "+ Add function key", "Esc key", "another window"] {
             editor.state_mut().model.select(Some(key("T")));
             editor.run();
             click(&mut editor, "Record keys");
@@ -448,7 +449,7 @@ mod tests {
         let (_kept, mut editor) = editor();
         click(&mut editor, "T");
         click(&mut editor, "Ctrl");
-        click(&mut editor, "Y");
+        click(&mut editor, "V");
         assert!(!is_on(&editor, "Ctrl"));
         click(&mut editor, "T");
         assert!(!is_on(&editor, "Ctrl"));
@@ -483,7 +484,7 @@ mod tests {
     #[test]
     fn every_button_has_its_own_name() {
         let (_kept, mut editor) = editor();
-        for opener in ["On its own: Nothing", "Key: none"] {
+        for opener in ["On its own: Nothing", "Key: none", "Mouse"] {
             click(&mut editor, opener);
             let mut names: Vec<String> = editor
                 .get_all_by_role(egui::Role::Button)
@@ -526,6 +527,106 @@ mod tests {
     }
 
     #[test]
+    fn a_mouse_action_is_chosen_by_clicking_it() {
+        let (_kept, mut editor) = editor();
+        editor.set_size(egui::vec2(1280.0, 1000.0));
+        editor.run();
+        click(&mut editor, "T");
+        click(&mut editor, "Mouse");
+        for (name, id, text) in [
+            ("Move up", "MouseUp", "Moves the mouse up"),
+            ("Move down", "MouseDown", "Moves the mouse down"),
+            ("Move left", "MouseLeft", "Moves the mouse left"),
+            ("Move right", "MouseRight", "Moves the mouse right"),
+            ("Left click", "LeftClick", "Clicks with the left button"),
+            ("Right click", "RightClick", "Clicks with the right button"),
+            ("Middle click", "MiddleClick", "Clicks with the middle button"),
+            ("Scroll up", "ScrollUp", "Scrolls up"),
+            ("Scroll down", "ScrollDown", "Scrolls down"),
+            ("Slow", "MouseSlow", "Slows the mouse down while held"),
+        ] {
+            click(&mut editor, name);
+            assert_eq!(does(&editor, "T"), action(id), "{name}");
+            assert!(is_on(&editor, name) && is_on(&editor, "Mouse"), "{name}");
+            editor.get_by_label(text);
+        }
+        assert!(!is_on(&editor, "Move up"), "only the one in use is marked");
+
+        editor.get_by_label("Slow").hover();
+        editor.run_steps(4);
+        editor.get_by_label("Hold it to move and scroll slowly");
+    }
+
+    #[test]
+    fn the_mouse_tab_opens_for_a_mouse_key() {
+        let (_kept, mut editor) = editor();
+        click(&mut editor, "I, does Move ↑");
+        assert!(is_on(&editor, "Mouse") && is_on(&editor, "Move up"));
+        editor.get_by_label("Moves the mouse up");
+        click(&mut editor, "O, does R click");
+        assert!(is_on(&editor, "Mouse") && is_on(&editor, "Right click"));
+    }
+
+    #[test]
+    fn mouse_settings_are_saved_from_the_panel() {
+        let (kept, mut editor) = editor();
+        editor.set_size(egui::vec2(1280.0, 1000.0));
+        editor.run();
+        click(&mut editor, "I, does Move ↑");
+        editor.get_by_label("Speed and tap size are the same in all profiles.");
+        assert!(is_on(&editor, "Speed: Normal") && is_on(&editor, "One tap moves: Medium"));
+
+        click(&mut editor, "Speed: Fast");
+        click(&mut editor, "One tap moves: Small");
+        let chosen = MouseSettings { speed: Speed::Fast, step: Step::Small };
+        assert_eq!(store(&kept.0).settings().mouse, chosen);
+        assert!(is_on(&editor, "Speed: Fast") && is_on(&editor, "One tap moves: Small"));
+        assert!(!is_on(&editor, "Speed: Normal"));
+        assert_eq!(notices(), 2);
+        assert!(!editor.state().model.can_undo());
+
+        // A folder where the settings are written first, so they can't be saved.
+        std::fs::create_dir(kept.0.path().join("settings.tmp")).unwrap();
+        click(&mut editor, "Speed: Slow");
+        editor.get_by_label("Your change isn't saved: the settings could not be written.");
+        assert_eq!(editor.state().model.settings().mouse, chosen);
+        assert_eq!(notices(), 2);
+
+        // In the smallest window they go in two lines, and nothing sticks out.
+        editor.set_size(egui::vec2(900.0, 620.0));
+        editor.run();
+        editor.get_by_label("One tap moves: Large").scroll_to_me();
+        editor.run();
+        for name in ["Speed: Fast", "One tap moves: Large"] {
+            let rect = editor.get_by_label(name).rect();
+            assert!(rect.right() <= 900.0 && rect.bottom() <= 620.0, "{name}: {rect:?}");
+        }
+        assert!(
+            editor.get_by_label("One tap moves: Small").rect().top() > editor.get_by_label("Speed: Slow").rect().top()
+        );
+    }
+
+    #[test]
+    fn mouse_keys_can_be_added_to_a_function_key() {
+        let (_kept, mut editor) = editor();
+        assert!(editor.query_by_label("Add mouse keys").is_none(), "the starter has them");
+        editor.state_mut().model.add_function_key(key("RightAlt"));
+        editor.run();
+        editor.snapshot("panel-add-mouse-keys");
+        let before = editor.state().model.profile().clone();
+
+        editor.get_by_label("Add mouse keys").hover();
+        editor.run_steps(4);
+        editor.get_by_label_contains("I, J, K and L move");
+        click(&mut editor, "Add mouse keys");
+        assert_eq!(does(&editor, "I"), action("MouseUp"));
+        assert_eq!(editor.state().model.profile().function_keys[1].keys, Profile::mouse_keys().collect());
+        assert!(editor.query_by_label("Add mouse keys").is_none());
+        click(&mut editor, "Undo");
+        assert_eq!(editor.state().model.profile(), &before, "it was one step");
+    }
+
+    #[test]
     fn pictures_of_the_panel() {
         let (_kept, mut editor) = editor();
         editor.snapshot("panel-function-key");
@@ -545,6 +646,13 @@ mod tests {
         editor.run();
         click(&mut editor, "4, does Alt F4");
         editor.snapshot("panel-small-window");
+
+        editor.set_size(egui::vec2(1280.0, 800.0));
+        editor.run();
+        editor.state_mut().model.set(key("M"), Some("MiddleClick".parse().unwrap()));
+        editor.run();
+        click(&mut editor, "I, does Move ↑");
+        editor.snapshot("panel-mouse");
     }
 
     #[test]
@@ -643,6 +751,8 @@ mod tests {
         caps.tap = Some("Esc".parse().unwrap());
         caps.keys.insert(key("W"), "Up".parse().unwrap());
         caps.keys.insert(key("Space"), "PlayPause".parse().unwrap());
+        caps.keys.insert(key("O"), "RightClick".parse().unwrap());
+        caps.keys.insert(key("M"), "MiddleClick".parse().unwrap());
         profile.function_keys.push(caps);
         profile.function_keys.push(FunctionKey::new(key("RightAlt")));
         profile.function_keys[1].tap = None;
@@ -729,7 +839,7 @@ mod tests {
         let (kept, mut editor) = editor();
         let store = store(&kept.0);
         store.save("Games", &shared()).unwrap();
-        store.save_settings(&Settings { profile: "My 60%".into(), on: false }).unwrap();
+        store.save_settings(&Settings { profile: "My 60%".into(), on: false, mouse: Default::default() }).unwrap();
         choose(&mut editor, "Rename…");
         editor.event(egui::Event::WindowFocused(true));
         editor.run();
@@ -738,7 +848,7 @@ mod tests {
         press(&mut editor, egui::Key::Escape);
 
         choose(&mut editor, "Delete…");
-        store.save_settings(&Settings { profile: "Games".into(), on: false }).unwrap();
+        store.save_settings(&Settings { profile: "Games".into(), on: false, mouse: Default::default() }).unwrap();
         editor.event(egui::Event::WindowFocused(true));
         editor.run();
         assert!(!dialog_is_open(&editor), "it asked about the other profile");
@@ -833,6 +943,8 @@ mod tests {
             "Pressed on its own → Esc",
             "W → ↑",
             "Space → Play / Pause",
+            "O → R click",
+            "M → M click",
             "Hold Right Alt",
             "Pressed on its own → Nothing",
         ] {

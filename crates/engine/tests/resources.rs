@@ -3,10 +3,11 @@
 //! `cargo test -p hotcaps --test resources -- --ignored`, and don't type meanwhile.
 
 mod common;
-use common::Rig;
+use common::{Rig, pause, put_cursor};
 use hotcaps_core::keys::key;
 use std::time::Duration;
 
+const GLIDE: &str = r#""keys":{"J":"MouseLeft","L":"MouseRight"}"#;
 const CAPS_W: &str = r#""function_keys":[{"hold":"CapsLock","keys":{"W":"Up"}}]"#;
 
 #[test]
@@ -33,12 +34,35 @@ fn memory_stays_under_5_mb() {
 #[test]
 #[ignore = "types on the real keyboard"]
 fn idle_uses_no_cpu() {
-    let rig = Rig::start(CAPS_W);
+    let mut rig = Rig::start(GLIDE);
+    // Moving the cursor once must not leave a timer behind.
+    rig.press("+L");
+    pause(500);
+    rig.press("-L");
+    rig.run("");
     let before = rig.cpu_time();
     std::thread::sleep(Duration::from_secs(20));
     let used = rig.cpu_time() - before;
     println!("engine CPU in 20 seconds: {:.3} ms", used.as_secs_f64() * 1000.0);
     assert!(used <= Duration::from_millis(16), "the engine used {used:?} while idle, over 16 ms");
+}
+
+#[test]
+#[ignore = "types on the real keyboard"]
+fn gliding_uses_little_cpu() {
+    let mut rig = Rig::start(GLIDE);
+    put_cursor(400, 300);
+    let before = rig.cpu_time();
+    for _ in 0..5 {
+        for keys in ["+L", "-L +J", "-J"] {
+            rig.press(keys);
+            pause(if keys == "-J" { 0 } else { 1000 });
+        }
+    }
+    rig.run("");
+    let used = rig.cpu_time() - before;
+    println!("engine CPU in 10 seconds of moving the cursor: {:.3} ms", used.as_secs_f64() * 1000.0);
+    assert!(used <= Duration::from_millis(300), "the engine used {used:?} in 10 seconds of moving, over 3%");
 }
 
 #[test]

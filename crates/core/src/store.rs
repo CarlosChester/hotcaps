@@ -1,5 +1,6 @@
 //! Where profiles live: %APPDATA%\HotCaps. A profile's name is its file name.
 
+use crate::mouse::MouseSettings;
 use crate::profile::Profile;
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io, path::PathBuf};
@@ -12,6 +13,8 @@ const MAX_NAME: usize = 40;
 pub struct Settings {
     pub profile: String,
     pub on: bool,
+    #[serde(default)]
+    pub mouse: MouseSettings,
 }
 
 pub struct Store {
@@ -52,9 +55,11 @@ impl Store {
     /// The saved settings. Falls back to the first profile if the chosen one is gone.
     pub fn settings(&self) -> Settings {
         let saved = fs::read_to_string(self.dir.join("settings.json")).ok();
-        let mut settings: Settings = saved
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(Settings { profile: String::new(), on: true });
+        let mut settings: Settings = saved.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Settings {
+            profile: String::new(),
+            on: true,
+            mouse: Default::default(),
+        });
         let names = self.names();
         if !names.contains(&settings.profile) {
             settings.profile = names.into_iter().next().unwrap_or_default();
@@ -278,9 +283,9 @@ mod tests {
         let dir = TempDir::new("rename-active");
         let store = Store::at(dir.path().to_path_buf()).unwrap();
         store.save("Work", &Profile::starter()).unwrap();
-        store.save_settings(&Settings { profile: "Work".into(), on: false }).unwrap();
+        store.save_settings(&Settings { profile: "Work".into(), on: false, mouse: Default::default() }).unwrap();
         store.rename("Work", "Office").unwrap();
-        assert_eq!(store.settings(), Settings { profile: "Office".into(), on: false });
+        assert_eq!(store.settings(), Settings { profile: "Office".into(), on: false, mouse: Default::default() });
     }
 
     #[test]

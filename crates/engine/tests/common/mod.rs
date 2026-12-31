@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 use hotcaps_core::keys::{EXTENDED, Key, key};
+use hotcaps_core::mouse::MouseSettings;
 use hotcaps_core::store::{Settings, Store};
 use hotcaps_core::windows::{ENGINE_CLASS, RELOAD, wide};
 use std::cell::RefCell;
@@ -16,7 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows_sys::Win32::System::Threading::{
@@ -29,6 +30,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 static LOCK: Mutex<()> = Mutex::new(());
 
 const TEST_CLASS: &str = "HotCapsTest";
+
+/// The mark on everything the engine sends: `input::OURS`.
+const OURS: isize = 0x4843_4150;
 
 thread_local! {
     /// What the test window received, in order, as "+Name" and "-Name".
@@ -72,7 +76,9 @@ impl Rig {
         let store = Store::at(folder.join("HotCaps")).expect("the store opens in the temporary folder");
         let profile = profile_from_json(json);
         store.save("Test", &profile).expect("the profile saves");
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).expect("the settings save");
+        store
+            .save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() })
+            .expect("the settings save");
 
         // The test of the installer runs the installed engine.
         let program = env::var("HOTCAPS_EXE").unwrap_or(env!("CARGO_BIN_EXE_hotcaps").into());
@@ -118,6 +124,20 @@ impl Rig {
         settings.on = on;
         self.store.save_settings(&settings).expect("the settings save");
         self.reload();
+    }
+
+    /// Saves the speed of the mouse keys and waits for the engine to use it.
+    pub fn set_mouse(&mut self, mouse: MouseSettings) {
+        let settings = Settings { mouse, ..self.store.settings() };
+        self.store.save_settings(&settings).expect("the settings save");
+        self.reload();
+    }
+
+    /// Presses and releases keys as `run` does, but waits for nothing.
+    pub fn press(&self, script: &str) {
+        for word in script.split_whitespace() {
+            self.send(key(&word[1..]), word.starts_with('+'));
+        }
     }
 
     /// Saves `json` as the active profile and waits for the engine to use it.
@@ -211,9 +231,9 @@ impl Rig {
         press
     }
 
-    /// The virtual keys the hardware reports down right now, from 8 to 254.
+    /// The virtual keys the hardware reports down right now, mouse buttons included.
     pub fn held(&self) -> Vec<i32> {
-        (8..=254).filter(|&vk| unsafe { GetAsyncKeyState(vk) }.is_negative()).collect()
+        (1..=254).filter(|&vk| unsafe { GetAsyncKeyState(vk) }.is_negative()).collect()
     }
 
     /// Sends a key, but only while the test window is in front.
@@ -276,6 +296,18 @@ pub fn pause(milliseconds: u64) {
         handle_messages();
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Where the cursor is.
+pub fn cursor() -> (i32, i32) {
+    let mut at = POINT { x: 0, y: 0 };
+    assert!(unsafe { GetCursorPos(&mut at) } != 0, "can't read where the cursor is");
+    (at.x, at.y)
+}
+
+pub fn put_cursor(x: i32, y: i32) {
+    unsafe { SetCursorPos(x, y) };
+    assert_eq!(cursor(), (x, y));
 }
 
 /// Clicks with the left mouse button at a place on the screen.
@@ -420,7 +452,7 @@ fn bring_to_front(window: HWND) {
     }
 }
 
-/// The window procedure: keys go into `RECEIVED`, everything else to Windows.
+/// The window procedure: keys go into `RECEIVED`, and so do clicks and scrolling from the engine.
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
@@ -434,6 +466,22 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
                 let name = format!("{}{k}", if down { '+' } else { '-' });
                 RECEIVED.with(|received| received.borrow_mut().extend(vec![name; count]));
             }
+            0
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP
+        | WM_MOUSEWHEEL
+            if unsafe { GetMessageExtraInfo() } == OURS =>
+        {
+            let name = match message {
+                WM_LBUTTONDOWN => "+LeftClick".into(),
+                WM_LBUTTONUP => "-LeftClick".into(),
+                WM_RBUTTONDOWN => "+RightClick".into(),
+                WM_RBUTTONUP => "-RightClick".into(),
+                WM_MBUTTONDOWN => "+MiddleClick".into(),
+                WM_MBUTTONUP => "-MiddleClick".into(),
+                _ => format!("wheel{:+}", (wparam >> 16) as i16),
+            };
+            RECEIVED.with(|received| received.borrow_mut().push(name));
             0
         }
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },

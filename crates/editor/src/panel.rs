@@ -5,10 +5,11 @@ use crate::model::{Layer, Model};
 use crate::record::{Recorded, Recorder};
 use crate::{bar, keyboard, theme};
 use eframe::egui::{
-    Align, Color32, Frame, Layout, Margin, Popup, PopupCloseBehavior, Response, RichText, Role, ScrollArea, Sense,
-    Stroke, StrokeKind, Ui, WidgetInfo, vec2,
+    Align, Color32, Frame, Grid, Layout, Margin, Popup, PopupCloseBehavior, Response, RichText, Role, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
 use hotcaps_core::keys::{Action, Group, Key, Mods};
+use hotcaps_core::mouse::{Mouse, MouseSettings, Speed, Step};
 
 /// The room for the name of the key and what it does.
 const LEFT: f32 = 270.0;
@@ -17,6 +18,20 @@ const TALL: f32 = 42.0;
 /// The height of the tabs and the other buttons, and of the keys in the popup.
 pub const NORMAL: f32 = 34.0;
 const SMALL: f32 = 30.0;
+
+/// The mouse actions, as their tab offers them and as the text on the left says them.
+const MOUSE: [(Mouse, &str, &str); 10] = [
+    (Mouse::Up, "Move up", "Moves the mouse up"),
+    (Mouse::Down, "Move down", "Moves the mouse down"),
+    (Mouse::Left, "Move left", "Moves the mouse left"),
+    (Mouse::Right, "Move right", "Moves the mouse right"),
+    (Mouse::LeftClick, "Left click", "Clicks with the left button"),
+    (Mouse::RightClick, "Right click", "Clicks with the right button"),
+    (Mouse::MiddleClick, "Middle click", "Clicks with the middle button"),
+    (Mouse::ScrollUp, "Scroll up", "Scrolls up"),
+    (Mouse::ScrollDown, "Scroll down", "Scrolls down"),
+    (Mouse::Slow, "Slow", "Slows the mouse down while held"),
+];
 
 /// What the panel keeps between frames.
 #[derive(Default)]
@@ -53,6 +68,7 @@ enum Tab {
     #[default]
     Shortcut,
     Media,
+    Mouse,
     TurnOff,
 }
 
@@ -60,6 +76,7 @@ enum Tab {
 fn fitting(action: Option<Action>) -> Tab {
     match action {
         Some(Action::Off) => Tab::TurnOff,
+        Some(Action::Mouse(_)) => Tab::Mouse,
         Some(Action::Send(mods, sent)) if mods.is_empty() && sent.info().group == Group::Media => Tab::Media,
         _ => Tab::Shortcut,
     }
@@ -128,6 +145,9 @@ fn selected(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, state: &mu
             let does = match model.action(key) {
                 None => "Keeps its normal job".into(),
                 Some(Action::Off) => "Does nothing".into(),
+                Some(Action::Mouse(mouse)) => {
+                    MOUSE.iter().find(|(other, ..)| *other == mouse).map_or("", |(.., does)| does).into()
+                }
                 Some(action) => format!("Sends {}", keyboard::describe(action, label)),
             };
             quiet(ui, &does);
@@ -139,6 +159,7 @@ fn selected(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, state: &mu
             match state.tab {
                 Tab::Shortcut => shortcut(ui, model, label, state, key),
                 Tab::Media => media(ui, model, label, key),
+                Tab::Mouse => mouse(ui, model, key),
                 Tab::TurnOff => turn_off(ui, model, key),
             }
         });
@@ -148,7 +169,13 @@ fn selected(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, state: &mu
 /// The row of tabs, with "Clear" at its end.
 fn tabs(ui: &mut Ui, model: &mut Model, state: &mut State, key: Key) {
     ui.horizontal(|ui| {
-        for (tab, text) in [(Tab::Shortcut, "Key or shortcut"), (Tab::Media, "Media"), (Tab::TurnOff, "Turn off")] {
+        let all = [
+            (Tab::Shortcut, "Key or shortcut"),
+            (Tab::Media, "Media"),
+            (Tab::Mouse, "Mouse"),
+            (Tab::TurnOff, "Turn off"),
+        ];
+        for (tab, text) in all {
             let open = state.tab == tab;
             let response = button(ui, text, if open { Look::OpenTab } else { Look::Tab }, NORMAL);
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, text));
@@ -239,6 +266,63 @@ fn media(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, key: Key) {
     });
 }
 
+/// A button for every mouse action, and how the mouse moves.
+fn mouse(ui: &mut Ui, model: &mut Model, key: Key) {
+    let action = model.action(key);
+    row(ui, |ui| {
+        for (mouse, name, _) in MOUSE {
+            let used = action == Some(Action::Mouse(mouse));
+            let mut response = button(ui, name, Look::chosen(used), TALL);
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, used, name));
+            if mouse == Mouse::Slow {
+                response = response.on_hover_text("Hold it to move and scroll slowly");
+            }
+            if response.clicked() {
+                model.set(key, Some(Action::Mouse(mouse)));
+            }
+        }
+    });
+
+    ui.add_space(16.0);
+    quiet(ui, "Speed and tap size are the same in all profiles.");
+    ui.add_space(4.0);
+    let settings = model.settings().mouse;
+    // Side by side if there is room, so both are in view in a window of the usual size.
+    let narrow = ui.available_width() < 620.0;
+    Grid::new("mouse settings").spacing(vec2(16.0, 8.0)).min_row_height(NORMAL).show(ui, |ui| {
+        let speeds = [(Speed::Slow, "Slow"), (Speed::Normal, "Normal"), (Speed::Fast, "Fast")];
+        if let Some(speed) = setting(ui, "Speed", speeds, settings.speed) {
+            model.set_mouse(MouseSettings { speed, ..settings });
+        }
+        if narrow {
+            ui.end_row();
+        }
+        let steps = [(Step::Small, "Small"), (Step::Medium, "Medium"), (Step::Large, "Large")];
+        if let Some(step) = setting(ui, "One tap moves", steps, settings.step) {
+            model.set_mouse(MouseSettings { step, ..settings });
+        }
+    });
+}
+
+/// One setting: its name and its choices. Returns the one that was clicked.
+fn setting<T: Copy + PartialEq>(ui: &mut Ui, heading: &str, choices: [(T, &str); 3], current: T) -> Option<T> {
+    let mut picked = None;
+    ui.label(heading);
+    ui.horizontal(|ui| {
+        for (choice, name) in choices {
+            let chosen = choice == current;
+            let response = button(ui, name, Look::chosen(chosen), NORMAL);
+            // "Slow" is also an action, so the name of the setting is said too.
+            let spoken = format!("{heading}: {name}");
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, &spoken));
+            if response.clicked() {
+                picked = Some(choice);
+            }
+        }
+    });
+    picked
+}
+
 fn turn_off(ui: &mut Ui, model: &mut Model, key: Key) {
     if model.action(key) == Some(Action::Off) {
         ui.label("This key is turned off.");
@@ -279,6 +363,14 @@ fn function_key(ui: &mut Ui, model: &mut Model, label: fn(Key) -> String, index:
             }
         });
     });
+
+    if !model.new_mouse_keys(index).is_empty() {
+        ui.add_space(8.0);
+        let hover = "I, J, K and L move, U and O click, Y and H scroll, N is slow. Keys you changed stay as they are.";
+        if plain(ui, "Add mouse keys").on_hover_text(hover).clicked() {
+            model.add_mouse_keys(index);
+        }
+    }
 }
 
 /// The popup with all keys but the media keys, opened by a click on `opener`. `current` is marked.

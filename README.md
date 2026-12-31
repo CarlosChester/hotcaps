@@ -7,9 +7,9 @@
 ### Give Caps Lock a real job.
 
 It has one of the best spots on your keyboard, and you hardly ever use it.<br>
-Hold it, and the keys around it become arrows, volume, media keys and shortcuts.
+Hold it, and the keys around it become arrows, a mouse, media keys and shortcuts.
 
-### [⬇ Download for Windows](https://github.com/CarlosChester/hotcaps/releases/download/v0.1.0/HotCaps-Setup.exe)
+### [⬇ Download for Windows](https://github.com/CarlosChester/hotcaps/releases/download/v0.2.0/HotCaps-Setup.exe)
 
 *Free and open source, for Windows 10 and 11. This is an early test version.*
 
@@ -23,11 +23,21 @@ Hold it, and the keys around it become arrows, volume, media keys and shortcuts.
 | --- | --- |
 | **W A S D** | Arrow keys |
 | **Q** and **E** | Home and End |
+| **I J K L** | Move the mouse |
+| **U** and **O** | Left and right click |
+| **Y** and **H** | Scroll up and down |
 | **1** to **=** | F1 to F12, and Alt+F4 on **4** |
 | **Space** | Play and pause |
 | **[** and **]** | Volume down and up |
 
 That is what you start with. Change any of it.
+
+## Even the mouse can wait
+
+Tap a mouse key and the cursor takes one small step. Hold it and the cursor glides, faster and faster. Hold **N** too
+when the target is tiny. Hold the click key while you move, and you drag. You choose the speed.
+
+Made your profile with an older version? Select its function key and click **Add mouse keys**.
 
 ## See it, click it, done
 
@@ -51,7 +61,7 @@ That is what you start with. Change any of it.
 1. Download **HotCaps-Setup.exe** with the link at the top, and open it.
 2. Windows may say **"Windows protected your PC"**, because the file isn't signed: a signature costs money, and
    this is a free project. If you got the file from this page, choose **More info**, then **Run anyway**.
-3. Look for the flame next to the clock. Hold Caps Lock, press W, and the cursor goes up.
+3. Look for the flame next to the clock. Hold Caps Lock, press I, and the mouse moves up.
 
 Using another key remapper, such as AutoHotkey or PowerToys? Close it first, so they don't get in each other's way.
 
@@ -62,7 +72,8 @@ Say which keyboard you have and what you expected to happen.
 
 ## Good to know
 
-- It doesn't change keys inside programs that run as administrator.
+- It doesn't change keys or move the mouse inside programs that run as administrator.
+- Some games ignore a mouse that is moved by a program, or don't allow it.
 - Windows doesn't let any program change Ctrl+Alt+Delete.
 - The Fn key of most laptops can't be changed, because Windows never hears about it.
 - Something acting up? Right-click the flame next to the clock and choose **Quit**. Your keyboard is back to normal.

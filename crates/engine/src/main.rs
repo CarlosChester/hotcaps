@@ -11,6 +11,7 @@ mod tray;
 
 use crate::keys::should_reset;
 use hotcaps_core::mapper::Mapper;
+use hotcaps_core::mouse::Pointer;
 use hotcaps_core::profile::Profile;
 use hotcaps_core::store::{Settings, Store};
 use hotcaps_core::windows::{ENGINE_CLASS, RELOAD, set_starts_with_windows, start_sibling, wide};
@@ -121,7 +122,9 @@ fn mapper_for(settings: &Settings, profile: &Result<Profile, String>) -> Mapper 
     if settings.on
         && let Ok(profile) = profile
     {
-        return Mapper::new(profile);
+        let mut mapper = Mapper::new(profile);
+        mapper.pointer = Pointer::new(settings.mouse);
+        return mapper;
     }
     Mapper::off()
 }
@@ -203,7 +206,7 @@ mod tests {
     use super::*;
 
     fn settings(on: bool) -> Settings {
-        Settings { profile: "My 60%".to_string(), on }
+        Settings { profile: "My 60%".to_string(), on, mouse: Default::default() }
     }
 
     #[test]

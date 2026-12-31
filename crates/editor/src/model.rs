@@ -5,6 +5,7 @@
 
 use hotcaps_core::keyboard::{Keyboard, Shape, Size};
 use hotcaps_core::keys::{Action, Key};
+use hotcaps_core::mouse::MouseSettings;
 use hotcaps_core::profile::{FunctionKey, Profile};
 use hotcaps_core::store::{Settings, Store, clean_name};
 use std::io::ErrorKind;
@@ -282,6 +283,29 @@ impl Model {
         })
     }
 
+    /// What "Add mouse keys" would put on the layer of the function key at `index`: nothing if
+    /// it has a mouse key already, and never on a key that is changed there or is a function key.
+    pub fn new_mouse_keys(&self, index: usize) -> Vec<(Key, Action)> {
+        let function_keys = &self.profile.function_keys;
+        let Some(layer) = function_keys.get(index) else { return Vec::new() };
+        if layer.keys.values().any(|action| matches!(action, Action::Mouse(_))) {
+            return Vec::new();
+        }
+        Profile::mouse_keys()
+            .filter(|(key, _)| !layer.keys.contains_key(key) && !function_keys.iter().any(|f| f.hold == *key))
+            .collect()
+    }
+
+    /// Adds them all as one change.
+    pub fn add_mouse_keys(&mut self, index: usize) {
+        let added = self.new_mouse_keys(index);
+        self.apply(&|profile| {
+            if let Some(function_key) = profile.function_keys.get_mut(index) {
+                function_key.keys.extend(added.iter().copied());
+            }
+        });
+    }
+
     /// Which keyboard the profile draws, so keys that don't exist are hidden.
     pub fn set_keyboard(&mut self, keyboard: Keyboard) {
         self.apply(&|profile| {
@@ -315,20 +339,31 @@ impl Model {
         self.save();
     }
 
-    /// Turns the whole app on or off. The engine reads it from the settings file, so if that can't be
-    /// written, the switch stays where it was. An error about the profile stays: this doesn't solve it.
+    /// Turns the whole app on or off.
     pub fn set_on(&mut self, on: bool) {
-        if self.settings.on == on {
+        self.change_settings(|settings| settings.on = on);
+    }
+
+    /// How fast the mouse keys are, for all profiles.
+    pub fn set_mouse(&mut self, mouse: MouseSettings) {
+        self.change_settings(|settings| settings.mouse = mouse);
+    }
+
+    /// The engine reads these from the settings file, so if that can't be written, they stay as they
+    /// were. An error about the profile stays: this doesn't solve it.
+    fn change_settings(&mut self, edit: impl FnOnce(&mut Settings)) {
+        let before = self.settings.clone();
+        edit(&mut self.settings);
+        if self.settings == before {
             return;
         }
-        self.settings.on = on;
         if self.store.save_settings(&self.settings).is_ok() {
             if self.error.as_deref() == Some(SETTINGS_ERROR) {
                 self.error = None;
             }
             (self.notify)();
         } else {
-            self.settings.on = !on;
+            self.settings = before;
             self.error = Some(SETTINGS_ERROR.into());
         }
     }
@@ -441,6 +476,7 @@ impl Model {
 pub mod tests {
     use super::*;
     use hotcaps_core::keys::{Mods, key};
+    use hotcaps_core::mouse::{Mouse, Speed, Step};
     use std::{cell::Cell, fs};
 
     // How many times a model was told to reload.
@@ -490,7 +526,7 @@ pub mod tests {
         let temp = temp();
         let store = store(&temp);
         store.save("Test", &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi })).unwrap();
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).unwrap();
+        store.save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() }).unwrap();
         // A new folder gets a first profile of its own.
         store.delete("My 60%").unwrap();
         NOTICES.with(|count| count.set(0));
@@ -625,7 +661,7 @@ pub mod tests {
         let temp = temp();
         let store = store(&temp);
         store.save("Test", &Profile::empty(Keyboard { size: Size::P60, shape: Shape::Ansi })).unwrap();
-        store.save_settings(&Settings { profile: "Test".into(), on: true }).unwrap();
+        store.save_settings(&Settings { profile: "Test".into(), on: true, mouse: Default::default() }).unwrap();
         let bytes = b"not a profile";
         fs::write(temp.path().join("profiles").join("Test.json"), bytes).unwrap();
         NOTICES.with(|count| count.set(0));
@@ -665,6 +701,69 @@ pub mod tests {
         let other = open(&temp);
         assert_eq!(other.action(key("A")), Some(send("B")));
         assert_eq!(other.action(key("Q")), Some(send("W")));
+    }
+
+    #[test]
+    fn mouse_settings_are_saved_and_not_undone() {
+        let (temp, mut model) = fixture();
+        model.set(key("A"), Some(send("B")));
+        let fast = MouseSettings { speed: Speed::Fast, step: Step::Large };
+        model.set_mouse(fast);
+        model.set_mouse(fast);
+        assert_eq!(notices(), 2, "the key and one change of the settings");
+        assert_eq!(store(&temp).settings().mouse, fast);
+
+        model.undo();
+        assert!(!model.can_undo(), "only the key was a step");
+        model.redo();
+        assert_eq!(model.settings().mouse, fast);
+        assert_eq!(store(&temp).settings().mouse, fast);
+    }
+
+    #[test]
+    fn mouse_settings_that_cant_be_saved_stay() {
+        let (temp, mut model) = fixture();
+        // A folder where the settings are written first, so they can't be saved.
+        fs::create_dir(temp.path().join("settings.tmp")).unwrap();
+        model.set_mouse(MouseSettings { speed: Speed::Slow, step: Step::Small });
+        assert_eq!(model.settings().mouse, MouseSettings::default());
+        assert_eq!(model.error(), Some(SETTINGS_ERROR));
+        assert_eq!(notices(), 0);
+
+        fs::remove_dir(temp.path().join("settings.tmp")).unwrap();
+        model.set_mouse(MouseSettings { speed: Speed::Slow, step: Step::Small });
+        assert_eq!(model.error(), None);
+        assert_eq!(notices(), 1);
+    }
+
+    #[test]
+    fn added_mouse_keys_leave_other_keys_alone() {
+        let (_temp, mut model) = fixture();
+        model.add_function_key(key("CapsLock"));
+        model.add_function_key(key("N"));
+        model.show(Layer::Function(0));
+        model.set(key("I"), Some(send("F13")));
+        let before = model.profile().clone();
+
+        model.add_mouse_keys(0);
+        assert_eq!(model.action(key("I")), Some(send("F13")), "it was changed already");
+        assert_eq!(model.action(key("N")), None, "it is a function key");
+        assert_eq!(model.action(key("J")), Some(Action::Mouse(Mouse::Left)));
+        assert_eq!(model.profile().function_keys[0].keys.len(), Profile::mouse_keys().count() - 1);
+        assert!(model.new_mouse_keys(0).is_empty(), "the layer has mouse keys");
+
+        model.undo();
+        assert_eq!(model.profile(), &before, "it was one step");
+        assert!(!model.new_mouse_keys(0).is_empty());
+
+        model.set(key("Q"), Some(Action::Mouse(Mouse::Up)));
+        assert!(model.new_mouse_keys(0).is_empty(), "one mouse key is enough");
+        model.set(key("Q"), None);
+        for (taken, _) in Profile::mouse_keys() {
+            model.set(taken, Some(send("F13")));
+        }
+        assert!(model.new_mouse_keys(0).is_empty(), "no key is left");
+        assert!(model.new_mouse_keys(9).is_empty());
     }
 
     #[test]
