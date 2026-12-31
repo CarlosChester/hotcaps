@@ -5,21 +5,26 @@
 //! to this thread and no one else; there is no lock anywhere on the path of a key.
 //!
 //! Commands arrive by `PostThreadMessageW` on this thread's own queue: use this mapper, reset,
-//! stop. It runs its own message loop, because a low-level hook is called on the thread that
+//! stop. While a mouse key is held, a timer moves the cursor from here too, so that needs no lock
+//! either. The thread runs its own message loop, because a low-level hook is called on the thread that
 //! installed it, and that thread must own the state the hook reads.
 
-use crate::input::{send, take_mapper_box};
+use crate::input::{self, send, take_mapper_box};
 use hotcaps_core::keys::{Key, key};
 use hotcaps_core::mapper::{Mapper, Output};
+use hotcaps_core::mouse::Move;
 use std::cell::RefCell;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc;
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use std::time::Instant;
+use windows_sys::Win32::Foundation::{CloseHandle, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentThread, GetCurrentThreadId,
+    SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_HIGHEST, TIMER_ALL_ACCESS,
 };
+use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -31,6 +36,11 @@ pub const USE_MAPPER: u32 = WM_APP + 3;
 pub const RESET: u32 = WM_APP + 4;
 /// Lets go of held keys, removes the hook, ends the loop.
 pub const STOP: u32 = WM_APP + 5;
+/// A key that moves or scrolls is held. The hook posts it, because it must return at once itself.
+const GLIDE: u32 = WM_APP + 6;
+
+/// Milliseconds between two moves of the cursor: 125 a second, like an ordinary mouse.
+const TICK: i64 = 8;
 
 /// The live state of the one key thread, reachable only from that thread: the hook callback runs
 /// on it and so does the message loop, and no other thread ever touches it. The cell starts
@@ -39,6 +49,7 @@ struct Keys {
     hook: HHOOK,
     mapper: Mapper,
     altgr_ctrl_hidden: bool,
+    clock: Instant,
 }
 
 thread_local! {
@@ -79,11 +90,80 @@ fn handle(event: &KBDLLHOOKSTRUCT) -> bool {
         return false;
     };
     let mut out = Vec::new();
-    // The mapper is borrowed while the hook runs, and `send` runs after the borrow ends, so
+    // The mapper is borrowed while it decides, and `deliver` sends after the borrow ends, so
     // `SendInput` can never re-enter the hook while the mapper is borrowed.
     let hide = with_keys(|keys| keys.mapper.event(key, down, event.time, &mut out)).unwrap_or(false);
-    send(&out);
+    deliver(&out);
     hide
+}
+
+/// Sends what the mapper decided, and moves the mouse for the keys that do that.
+fn deliver(out: &[Output]) {
+    if out.iter().any(|output| matches!(output, Output::Mouse { .. })) {
+        let scale = input::scale();
+        let moved = with_keys(|keys| {
+            let now = keys.clock.elapsed();
+            let pointer = &mut keys.mapper.pointer;
+            let was_active = pointer.is_active();
+            let mut all = Move::default();
+            for output in out {
+                if let Output::Mouse { mouse, down } = *output {
+                    let go = pointer.key(mouse, down, now, scale);
+                    all = Move { x: all.x + go.x, y: all.y + go.y, wheel: all.wheel + go.wheel };
+                }
+            }
+            (all, pointer.is_active() && !was_active)
+        });
+        if let Some((all, starts)) = moved {
+            // Before the buttons, so a click lands where the cursor should be by now.
+            input::go(all);
+            if starts {
+                unsafe { PostThreadMessageW(GetCurrentThreadId(), GLIDE, 0, 0) };
+            }
+        }
+    }
+    send(out);
+}
+
+/// Moves the cursor and scrolls until the last key for it is let go. Keys and commands are handled
+/// as usual meanwhile. Returns false when the loop must end.
+fn glide() -> bool {
+    let is_active = || with_keys(|keys| keys.mapper.pointer.is_active()).unwrap_or(false);
+    // The usual timer of Windows ticks 64 times a second, which looks rough. Before Windows 10
+    // 1803 there is no better one, so then the wait below just ends by itself.
+    let timer =
+        unsafe { CreateWaitableTimerExW(null(), null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS) };
+    let mut message = unsafe { zeroed::<MSG>() };
+    let mut goes_on = true;
+    while goes_on && is_active() {
+        unsafe {
+            // Negative means from now, in steps of 100 ns.
+            let due = -TICK * 10_000;
+            let ticks = !timer.is_null() && SetWaitableTimer(timer, &due, 0, None, null(), 0) != 0;
+            let longest = if ticks { 100 } else { TICK as u32 };
+            MsgWaitForMultipleObjectsEx(ticks as u32, &timer, longest, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            // This also runs the hook, for keys that came in.
+            while goes_on && PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                // A key that was let go and pressed again meanwhile is already part of this glide.
+                if message.message != GLIDE {
+                    goes_on = command(message.message, message.lParam);
+                }
+            }
+        }
+        let scale = input::scale();
+        let go = with_keys(|keys| keys.mapper.pointer.advance(keys.clock.elapsed(), scale)).unwrap_or_default();
+        if !input::go(go) {
+            // Another desktop is in front, such as the one that asks for permission. Windows doesn't
+            // tell us there that a key is let go, so the cursor would never stop.
+            let mut out = Vec::new();
+            release_held(&mut out);
+            deliver(&out);
+        }
+    }
+    if !timer.is_null() {
+        unsafe { CloseHandle(timer) };
+    }
+    goes_on
 }
 
 /// The extra Ctrl press that Windows adds before AltGr.
@@ -122,10 +202,11 @@ fn use_mapper(mapper: Mapper) {
         keys.mapper.is_function(key("CapsLock"))
     })
     .unwrap_or(false);
+    // The buttons are let go here. The new mapper's pointer moves nothing yet.
     send(&out);
     if is_function && caps_on() {
         let caps = key("CapsLock");
-        send(&[Output { key: caps, down: true }, Output { key: caps, down: false }]);
+        send(&[Output::Key { key: caps, down: true }, Output::Key { key: caps, down: false }]);
     }
 }
 
@@ -136,7 +217,7 @@ fn release_held(out: &mut Vec<Output>) {
 fn reset() {
     let mut out = Vec::new();
     release_held(&mut out);
-    send(&out);
+    deliver(&out);
     install_hook();
 }
 
@@ -157,6 +238,7 @@ fn command(message: u32, lparam: LPARAM) -> bool {
             reset();
             true
         }
+        GLIDE => glide(),
         STOP => false,
         _ => true,
     }
@@ -174,7 +256,9 @@ fn key_thread_main(ready: mpsc::Sender<Result<u32, String>>) {
     // `GetCurrentThread` is the right argument for `SetThreadPriority`; the priority is raised
     // so the hook is never the slow part.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-    let keys = Keys { hook: null_mut(), mapper: Mapper::off(), altgr_ctrl_hidden: false };
+    // The cursor is placed in real pixels, whatever the scaling of each screen is.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let keys = Keys { hook: null_mut(), mapper: Mapper::off(), altgr_ctrl_hidden: false, clock: Instant::now() };
     KEYS.with(|cell| cell.borrow_mut().replace(keys));
     // Tell `main` only once the hook is set: a remapper that silently does nothing is worse than
     // a visible error. The channel is used once at start, then dropped.
@@ -200,7 +284,7 @@ fn key_thread_main(ready: mpsc::Sender<Result<u32, String>>) {
     KEYS.with(|cell| cell.borrow_mut().take());
 }
 
-/// The key thread's message loop: no timer, no sleep, no polling. It blocks on the queue.
+/// The key thread's message loop. It blocks on the queue, without a timer while no mouse key is held.
 fn run_loop() {
     let mut message = unsafe { zeroed::<MSG>() };
     while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
