@@ -139,13 +139,14 @@ pub fn describe(action: Action, label: fn(Key) -> String) -> String {
     match action {
         Action::Off => "Off".into(),
         Action::Mouse(mouse) => match mouse {
-            Mouse::Up => "Mouse ↑",
-            Mouse::Down => "Mouse ↓",
-            Mouse::Left => "Mouse ←",
-            Mouse::Right => "Mouse →",
+            Mouse::Up => "Move ↑",
+            Mouse::Down => "Move ↓",
+            Mouse::Left => "Move ←",
+            Mouse::Right => "Move →",
             Mouse::LeftClick => "Click",
-            Mouse::RightClick => "Right click",
-            Mouse::MiddleClick => "Middle click",
+            // Short, so they can be read on a key.
+            Mouse::RightClick => "R click",
+            Mouse::MiddleClick => "M click",
             Mouse::ScrollUp => "Scroll ↑",
             Mouse::ScrollDown => "Scroll ↓",
             Mouse::Slow => "Slow",
@@ -187,8 +188,10 @@ mod tests {
             ("Up", "↑"),
             ("VolumeUp", "Vol +"),
             ("Off", "Off"),
-            ("MouseLeft", "Mouse ←"),
+            ("MouseLeft", "Move ←"),
             ("LeftClick", "Click"),
+            ("RightClick", "R click"),
+            ("MiddleClick", "M click"),
         ] {
             let action = input.parse::<Action>().unwrap();
             assert_eq!(describe(action, label), expected, "for {input}");
